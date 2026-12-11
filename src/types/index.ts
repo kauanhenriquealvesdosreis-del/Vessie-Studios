@@ -75,6 +75,7 @@ export interface DownloadTask {
   updatedAt: number;
   supportsRange?: boolean;
   etag?: string;
+  sha256?: string;
   tempFileKey?: string; // OPFS key
 }
 
@@ -108,11 +109,15 @@ export interface InstalledFile {
 
 export type ModelStatus = 'not-installed' | 'downloading' | 'downloaded' | 'checking' | 'loading' | 'loaded' | 'generating' | 'unloading' | 'error';
 
+export type EngineLifecycle =
+  | 'uninitialized' | 'initializing' | 'ready' | 'loading' | 'loaded' | 'generating' | 'unloading' | 'error' | 'disposed';
+
 export interface EngineStatus {
   id: string;
   name: string;
   ready: boolean;
   busy: boolean;
+  lifecycle?: EngineLifecycle;
   loadedModelId?: string;
   error?: string;
   progress?: { text: string; progress?: number };

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useApp } from '../contexts/AppContext';
-import { chatManager } from '../chat/ChatManager';
+import { chatManager, compactHistory } from '../chat/ChatManager';
 import { engineManager } from '../engines/core/EngineManager';
 import { modelManager } from '../models/ModelManager';
 import { addCustomIntegration, addFolderNote, addRagDoc, buildSharedContext, deleteFolderNote, getFolderNotes, getIntegrations, setIntegrationEnabled, type IntegrationPlugin } from '../chat/contextMemory';
@@ -56,7 +56,7 @@ export function ChatPage(props: { onRequestLoadModel: () => void }) {
       const lastUser = [...current.messages].reverse().find(m => m.role === 'user');
       const query = lastUser?.content || '';
       const shared = buildSharedContext({ folder: current.folder, query, useFolderMemory: true, useRag: ragOn });
-      const messages = current.messages.map(m => {
+      const messages = compactHistory(current.messages).map(m => {
         if (m.id !== lastUser?.id) return { ...m };
         const extra: string[] = [];
         if (shared) extra.push(shared);
@@ -70,8 +70,14 @@ export function ChatPage(props: { onRequestLoadModel: () => void }) {
       const ms = performance.now() - started;
       const toks = Math.max(1, Math.round(final.length / 4));
       await chatManager.addMessage(current.id, { role: 'assistant', content: final || '(resposta vazia)', meta: { latencyMs: Math.round(ms), totalTokens: toks, tokensPerSecond: +(toks / (ms / 1000)).toFixed(2) } });
+      const saved = await chatManager.get(current.id);
+      if (saved) setConv(saved); // a resposta entra no estado ANTES de o streaming limpar (sem “sumir” entre bolhas)
     } catch (e: any) {
-      if (acc) await chatManager.addMessage(current.id, { role: 'assistant', content: acc, meta: { aborted: true } });
+      if (acc) {
+        await chatManager.addMessage(current.id, { role: 'assistant', content: acc, meta: { aborted: true } });
+        const saved = await chatManager.get(current.id);
+        if (saved) setConv(saved);
+      }
       throw e;
     } finally { setStreaming(false); setPendingText(''); }
   }
@@ -93,7 +99,7 @@ export function ChatPage(props: { onRequestLoadModel: () => void }) {
     const fresh = await chatManager.get(target.id); if (fresh) setConv(fresh);
     try { if (fresh) await generateReply(fresh); }
     catch (e: any) { setError(e?.message || String(e)); }
-    const upd = await chatManager.get(conv.id); if (upd) setConv(upd);
+    const upd = await chatManager.get((fresh || target).id); if (upd) setConv(upd);
   }
 
   async function regenerate(assistantMsgId: string) {

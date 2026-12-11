@@ -150,6 +150,7 @@ export class LocalServerAdapter implements InferenceEngine {
       name: this.name,
       ready: this.ready,
       busy: this.busy,
+      lifecycle: this.lastError ? 'error' as const : this.busy ? (this.loadedModelId ? 'generating' as const : 'loading' as const) : this.loadedModelId ? 'loaded' as const : this.ready ? 'ready' as const : 'uninitialized' as const,
       loadedModelId: this.loadedModelId,
       error: this.lastError,
       progress: this.progress,

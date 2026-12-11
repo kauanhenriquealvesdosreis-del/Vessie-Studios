@@ -1,10 +1,12 @@
 import type { AppPage, InstalledModel } from '../../types';
-import { isDir, listDir, mkdir, normalizePath, parentDir, readFile, removePath, treeLines, writeFile, type FsRecord } from './virtualFs';
+import { isDir, listAllDirs, listDir, mkdir, normalizePath, parentDir, readFile, removePath, treeLines, writeFile, type FsRecord } from './virtualFs';
 import { benchmarkWasm, compressTextToBase64, decompressBase64ToText, getAudioInfo, getWebGLInfo, getWebGPUInfo, instantiateWasmAdd, minifyText, playBeep, sha256Hex } from './systemInfo';
 import { detectLocalModels, getLocalProviderPrefs, providerDef, saveLocalProviderPrefs, type LocalProviderId } from '../providers/localProviders';
 import { getFolderMemory } from '../../chat/contextMemory';
 import { assertUrlAllowed } from '../../security/urlGuard';
 import { cliEngine } from './CliEngine';
+import { parseBinary, readBinaryMemory } from '../reverse/PeParser';
+import { extractStrings, hexDump } from '../reverse/BinaryInspector';
 import type { GuiWidget } from '../csharp/ImmediateGui';
 
 export interface McpServer { name: string; url: string }
@@ -23,6 +25,16 @@ export interface CliContext {
   onProgress?(pct: number, label: string): void;
   showHtmlPreview?(html: string, title: string): void;
   onTitle?(title: string): void;
+  shutdownDesktop?(): void;
+  startPcEmulator(): Promise<string[]>;
+  stopPcEmulator(): void;
+  pickBinaryFolder(): Promise<{ name: string; files: Array<{ path: string; buffer: ArrayBuffer }> } | null>;
+  writeVirtualFile(path: string, content: string): void;
+  openDevConsole?(): void;
+  runNode(code: string, files: Record<string, string>, args: string[]): Promise<{ logs: string[]; files: Record<string, string> }>;
+  pickBinaryFile(): Promise<{ name: string; buffer: ArrayBuffer } | null>;
+  setLastBinary(b: { name: string; buffer: ArrayBuffer }): void;
+  getLastBinary(): { name: string; buffer: ArrayBuffer } | null;
   models: InstalledModel[];
   downloadsActive: number;
   conversationsCount: number;
@@ -38,7 +50,7 @@ export interface CliResult { lines: string[]; clear?: boolean }
 
 export const COMMANDS: Array<{ name: string; usage: string; desc: string }> = [
   { name: 'help', usage: 'help [comando]', desc: 'Lista comandos ou ajuda de um comando' },
-  { name: 'ls', usage: 'ls [caminho]', desc: 'Lista o FS virtual' },
+  { name: 'ls/dirs/dir', usage: 'ls [caminho] [-la] · dir [caminho] · dirs', desc: 'ls/dir listam uma pasta (-la detalhado); dirs lista todas as pastas do VFS Linux do sandbox' },
   { name: 'cd/pwd', usage: 'cd <path> · pwd', desc: 'Navega / mostra diretório atual' },
   { name: 'cat', usage: 'cat <arquivo>', desc: 'Mostra conteúdo de arquivo' },
   { name: 'echo', usage: 'echo <texto> [> arquivo]', desc: 'Imprime texto ou grava em arquivo' },
@@ -63,9 +75,17 @@ export const COMMANDS: Array<{ name: string; usage: string; desc: string }> = [
   { name: 'deploy', usage: 'deploy status|preflight|workflow', desc: 'GitHub Pages: status, pré-voo e baixa o workflow de deploy automático' },
   { name: 'Vessie-Setup', usage: 'Vessie-Setup', desc: 'Loader: barra de progresso, escolhe uma pasta local e renderiza/executa o conteúdo (HTML/JS/C#/bat)' },
   { name: 'vl', usage: 'vl info|open|run <arquivo.vl> (do FS virtual)', desc: 'Pacote .VL: lista, renderiza HTML e executa JS/C#/.bat embutidos' },
-  { name: 'Start-Desktop', usage: 'Start-Desktop', desc: 'Abre o Interface.vl embutido (desktop HTML + JS + C# + start.bat com title/cls)' },
+  { name: 'shutdown', usage: 'shutdown', desc: 'Encerra desktop/.VL/batch/engines e reinicia a sessão do CLI' },
   { name: 'api prompt', usage: 'api prompt', desc: 'Gera e baixa o PROMPT-MASTER.md de integração REST+MCP para outro projeto' },
-  { name: 'mem', usage: 'mem', desc: 'Memória JS, storage, pastas, RAG e conversas' },
+  { name: 'devtools', usage: 'devtools', desc: 'Mostra como enviar comandos pelo console do DevTools (vessie.cli(...))' },
+  { name: 'revm', usage: 'revm [folder]', desc: 'Engenharia reversa: revm analisa 1 executável; revm folder analisa a pasta Input inteira e grava relatórios em /saida' },
+  { name: 'memread/strings', usage: 'memread <offset|end> [len] · strings', desc: 'Lê memória do último binário analisado (offset ou RVA) e extrai strings' },
+  { name: 'optimize', usage: 'optimize system | optimize code <arquivo>', desc: 'Otimiza dados locais reais (system) ou analisa/otimiza código do FS (code → /saida)' },
+  { name: 'pc', usage: 'pc start|stop|status|check', desc: 'Emulador de PC v86 (WASM) DENTRO do CLI: tela abaixo do terminal, BIOS/imagem escolhidos ao ligar' },
+  { name: 'mcp remote', usage: 'mcp remote <nome> <ferramenta> [json] · mcp connect <nome>', desc: 'Chama servidor MCP externo registrado via HTTP (JSON-RPC) com diagnóstico' },
+  { name: 'git', usage: 'git init|status|add|commit -m|log|diff|clone|remote', desc: 'Git local real no workspace (sincronizado pelo Vessie-Setup); clone baixa snapshot do GitHub' },
+  { name: 'node', usage: 'node --version | node -e <código> | node <arq.js> | node bench', desc: 'Runtime Node-compat em sandbox (Worker + host WASM; require fs/path/os/process) — não é o binário oficial' },
+  { name: 'mem/storage', usage: 'mem · storage audit', desc: 'Memória JS/storage; audit lista órfãos OPFS e arquivos ausentes (somente leitura)' },
   { name: 'resources', usage: 'resources', desc: 'Resumo de recursos de terceiros (APIs/libs)' },
   { name: 'rest', usage: 'rest endpoints | rest call GET <url>', desc: 'Endpoints REST do provedor + chamada HTTP real' },
   { name: 'mcp/api', usage: 'mcp url|json|manifest|call <ferramenta> [json] · api status', desc: 'API+MCP pela URL real do site (GitHub Pages), ferramentas executáveis no navegador' },
@@ -114,11 +134,22 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
       case 'exit':
       case 'quit': ctx.navigate('chat'); return L('Saindo do terminal → aba Chat (UI restaurada)');
       case 'chat': ctx.navigate('chat'); return L('Abrindo o Chat…');
-      case 'ls': {
-        const target = normalizePath(cwd, args[0] || '.');
+      case 'ls':
+      case 'dir': {
+        const flagArgs = args.filter(a => a.startsWith('-'));
+        const long = flagArgs.some(a => a.includes('l'));
+        const pathArg = args.find(a => !a.startsWith('-'));
+        const target = normalizePath(cwd, pathArg || '.');
         if (!isDir(ctx.getFs(), target)) return L(`ls: não é diretório: ${target}`);
         const entries = listDir(ctx.getFs(), target);
-        return L(entries.length ? entries.join('   ') : '(vazio)');
+        if (!entries.length) return L('(vazio)');
+        if (!long) return L(entries.join('   '));
+        return L(entries.map(name => {
+          const child = normalizePath(target, name);
+          const isd = name.endsWith('/');
+          const size = isd ? 0 : (readFile(ctx.getFs(), child)?.length || 0);
+          return `${isd ? 'd' : '-'} ${String(size).padStart(8)} ${name}`;
+        }));
       }
       case 'cd': {
         if (!args[0]) { ctx.setCwd('/'); return L('/'); }
@@ -129,8 +160,18 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
       case 'cat': {
         if (!args[0]) return L('uso: cat <arquivo>');
         const target = normalizePath(cwd, args[0]);
+        if (target === '/dev/null') return L(['']);
+        if (target === '/dev/zero') return L('(dispositivo /dev/zero: leitura infinita não suportada no sandbox)')
+        if (target === '/proc/meminfo') {
+          const mem = (performance as any).memory;
+          return L([`MemAvailable: ${ctx.storage ? '' : ''}${mem ? `${Math.round(mem.usedJSHeapSize / 1024)} kB (heap JS usado)` : 'não exposto'}`, `Storage: ${ctx.storage.usage}B usados / ${ctx.storage.quota}B quota`]);
+        }
+        if (target === '/proc/cpuinfo') return L([`processor\t: ${navigator.hardwareConcurrency || '?'} núcleo(s) lógico(s) (hardwareConcurrency)`, 'modelo\t: thread principal do navegador + workers/WASM/WebGPU']);
         const content = readFile(ctx.getFs(), target);
         return content === undefined ? L(`cat: arquivo não encontrado: ${target}`) : L(content.split('\n'));
+      }
+      case 'dirs': {
+        return L(listAllDirs(ctx.getFs()));
       }
       case 'echo': {
         const redir = args.indexOf('>');
@@ -171,15 +212,38 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
         if (!args[0]) return L('uso: decompress <base64>');
         return L((await decompressBase64ToText(args.join(''))).split('\n'));
       }
+      case 'storage': {
+        return L(await cliEngine.storageAudit());
+      }
       case 'optimize': {
-        const kind = (args[0] || 'text').toLowerCase() as 'json' | 'css' | 'js' | 'text';
+        const sub0 = (args[0] || '').toLowerCase();
+        if (sub0 === 'code') {
+          if (!args[1]) return L('uso: optimize code <arquivo do FS virtual>');
+          const path = normalizePath(cwd, args[1]);
+          const content = readFile(ctx.getFs(), path);
+          if (content === undefined) return L(`optimize code: arquivo não encontrado: ${path}`);
+          const { lines, optimized } = cliEngine.analyzeCodeFile(content, path);
+          const base = path.split('/').pop() || 'saida.txt';
+          const dest = `/saida/${base}`;
+          ctx.setFs(writeFile(ctx.getFs(), dest, optimized));
+          return L([...lines, `versão otimizada gravada em: ${dest}`]);
+        }
+        if (sub0 === 'system' || sub0 === '') {
+          if (sub0 === '') {
+            // sem subcomando: cai no modo texto legado abaixo apenas se houver texto; senão sistema
+            if (args.length === 0) return L(await cliEngine.optimizeSystem());
+          } else {
+            return L(await cliEngine.optimizeSystem());
+          }
+        }
+        const kind = sub0 as 'json' | 'css' | 'js' | 'text';
         let text = args.slice(1).join(' ');
         if (text.startsWith('@')) {
           const content = readFile(ctx.getFs(), normalizePath(cwd, text.slice(1)));
           if (content === undefined) return L('optimize: arquivo não encontrado');
           text = content;
         }
-        if (!text) return L('uso: optimize <json|css|js|text> <texto|@arquivo>');
+        if (!text) return L('uso: optimize system | optimize code <arquivo> | optimize <json|css|js|text> <texto|@arquivo>');
         const out = minifyText(text, kind);
         const saved = Math.max(0, Math.round((1 - out.length / Math.max(1, text.length)) * 100));
         return L([out, `economia: ${saved}% (${fmtBytes(text.length)} → ${fmtBytes(out.length)})`]);
@@ -252,18 +316,55 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
           showGui: (code: string, widgets: GuiWidget[]) => ctx.showGui(code, widgets),
           showHtml: (html: string, title: string) => ctx.showHtmlPreview?.(html, title),
           onTitle: (t: string) => ctx.onTitle?.(t),
+          onFolderFiles: (name: string, files) => cliEngine.gitSyncFolder(name, files),
         };
         return L(await cliEngine.vessieSetup(() => ctx.pickLocalFolder(), cb));
       }
-      case 'start-desktop': {
-        return L(await cliEngine.startDesktop({
-          onProgress: (pct: number, label: string) => ctx.onProgress?.(pct, label),
-          runJs: (code: string) => ctx.runSandbox(code),
-          runCSharp: (code: string) => ctx.runCSharp(code),
-          showGui: (code: string, widgets: GuiWidget[]) => ctx.showGui(code, widgets),
-          showHtml: (html: string, title: string) => ctx.showHtmlPreview?.(html, title),
-          onTitle: (t: string) => ctx.onTitle?.(t),
-        }));
+      case 'shutdown': {
+        ctx.shutdownDesktop?.();
+        return L('shutdown: encerrando desktop, pacotes .VL, comandos batch e engines secundários…');
+      }
+      case 'git': {
+        const sub = (args[0] || 'status').toLowerCase();
+        if (sub === 'init') return L(await cliEngine.gitInit(args[1]));
+        if (sub === 'status') return L(await cliEngine.gitStatus());
+        if (sub === 'add') return L(await cliEngine.gitAdd(args[1] || '.'));
+        if (sub === 'commit') {
+          const msg = args.includes('-m') ? args.slice(args.indexOf('-m') + 1).join(' ') : args.slice(1).join(' ');
+          return L(await cliEngine.gitCommit(msg || 'commit'));
+        }
+        if (sub === 'log') return L(await cliEngine.gitLog());
+        if (sub === 'diff') return L(await cliEngine.gitDiff(args[1]));
+        if (sub === 'clone') {
+          if (!args[1]) return L('uso: git clone <https://github.com/dono/repo> [pasta]');
+          ctx.onProgress?.(10, `clonando ${args[1]}…`);
+          const lines = await cliEngine.gitClone(args[1], args[2]);
+          ctx.onProgress?.(100, 'clone concluído');
+          return L(lines);
+        }
+        if (sub === 'remote') {
+          if ((args[1] || '').toLowerCase() === 'add' && args[2] && args[3]) return L(await cliEngine.gitRemoteAdd(args[2], args[3]));
+          return L(await cliEngine.gitRemotes());
+        }
+        return L('uso: git init|status|add <path|.> | commit -m "msg" | log | diff [path] | clone <url> [pasta] | remote [add nome url]');
+      }
+      case 'node': {
+        const first = (args[0] || '').toLowerCase();
+        if (first === '--version' || first === '-v' || first === 'version' || !args.length) return L(cliEngine.nodeVersion());
+        if (first === 'bench') return L(['runtime: Worker sandbox + host WASM (módulo add embutido)', ...(await cliEngine.wasmBench(200_000))]);
+        let code = '';
+        if (first === '-e') {
+          const idx = raw.indexOf('-e');
+          code = raw.slice(idx + 2).trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
+        } else {
+          const content = readFile(ctx.getFs(), normalizePath(cwd, args[0]));
+          if (content === undefined) return L(`node: arquivo não encontrado no FS virtual: ${args[0]} — use write <arq.js> "..." ou Vessie-Setup`);
+          code = content;
+        }
+        if (!code) return L('node: nenhum código informado (node -e "<codigo>" ou node <arquivo.js>)');
+        const res = await ctx.runNode(code, { ...ctx.getFs() }, args.slice(first === '-e' ? 0 : 1));
+        ctx.setFs(res.files);
+        return L(res.logs.length ? res.logs : ['(sem saída)']);
       }
       case 'vl': {
         const sub = (args[0] || 'info').toLowerCase();
@@ -375,11 +476,85 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
         if ((args[0] || '').toLowerCase() === 'prompt') return L(cliEngine.apiPrompt());
         return L(cliEngine.siteApiInfo());
       }
+      case 'devtools': {
+        ctx.openDevConsole?.();
+        const { consoleHelpLines } = await import('./ConsoleBridge');
+        return L([...consoleHelpLines(), 'Console visual aberto (drawer inferior) — feche com Esc.']);
+      }
+      case 'revm': {
+        if ((args[0] || '').toLowerCase() === 'folder') {
+          const folder = await ctx.pickBinaryFolder();
+          if (!folder) return L('revm folder cancelado — nenhuma pasta Input selecionada.');
+          const out: string[] = [`revm folder: Input="${folder.name}" (${folder.files.length} arquivo(s)) → Output=/saida`];
+          let doneCount = 0;
+          for (const f of folder.files) {
+            doneCount++;
+            ctx.onProgress?.(Math.round((doneCount / Math.max(1, folder.files.length)) * 100), `analisando ${f.path}`);
+            const base = f.path.split('/').pop()?.replace(/\.(exe|dll|sys|com|elf|so|dylib|bin)$/i, '') || 'binario';
+            if (/\.(exe|dll|sys|com|elf|so|dylib|bin)$/i.test(f.path)) {
+              ctx.setLastBinary({ name: f.path, buffer: f.buffer });
+              const report = cliEngine.analyzeBinary(f.buffer, f.path).join('\n');
+              ctx.writeVirtualFile(`/saida/${base}/relatorio.txt`, report);
+              const { extractStrings, hexDump } = await import('../reverse/BinaryInspector');
+              ctx.writeVirtualFile(`/saida/${base}/strings.txt`, extractStrings(f.buffer, 5, 5000).join('\n'));
+              const info = parseBinary(f.buffer);
+              for (const sec of info.sections) {
+                const slice = readBinaryMemory(f.buffer, info, sec.virtualAddress, Math.min(sec.rawSize, 65536), 'rva');
+                if (slice) ctx.writeVirtualFile(`/saida/${base}/secao-${sec.name || 'raw'}.hex.txt`, hexDump(Uint8Array.from(slice).buffer as ArrayBuffer, 0, slice.byteLength).join('\n'));
+              }
+              out.push(`[revm] ${f.path} → /saida/${base}/ (relatorio.txt, strings.txt, seções)`);
+            } else if (/\.(txt|md|json|js|ts|cs|bat|cmd|html?|css|xml|ini|cfg|log)$/i.test(f.path)) {
+              ctx.writeVirtualFile(`/saida/${f.path}`, new TextDecoder().decode(f.buffer));
+              out.push(`[copia] ${f.path} → /saida/${f.path}`);
+            } else {
+              out.push(`[ignorado] ${f.path} (binário não executável — só análise p/ .exe/.dll/ELF)`);
+            }
+          }
+          ctx.onProgress?.(100, 'revm folder concluído');
+          return L(out);
+        }
+        const picked = await ctx.pickBinaryFile();
+        if (!picked) return L('revm cancelado — nenhum arquivo selecionado.');
+        ctx.setLastBinary(picked);
+        return L(cliEngine.analyzeBinary(picked.buffer, picked.name));
+      }
+      case 'memread': {
+        const last = ctx.getLastBinary();
+        if (!last) return L('memread: nenhum binário carregado — rode revm primeiro.');
+        const mode = (args[2] || 'offset').toLowerCase() === 'rva' ? 'rva' as const : 'offset' as const;
+        const offset = parseInt(args[0] || '0', 0);
+        const len = Math.min(4096, Math.max(16, parseInt(args[1] || '256', 10) || 256));
+        if (Number.isNaN(offset)) return L('uso: memread <offset|0x...> [len] [rva]');
+        const info = parseBinary(last.buffer);
+        const slice = readBinaryMemory(last.buffer, info, offset, len, mode);
+        if (!slice) return L(`memread: endereço fora do binário (${mode} 0x${offset.toString(16)}). Endereço via seções do revm.`);
+        const copy = Uint8Array.from(slice).buffer as ArrayBuffer;
+        return L([`memread ${last.name} @ ${mode} 0x${offset.toString(16)} (${slice.byteLength} bytes):`, ...hexDump(copy, 0, slice.byteLength)]);
+      }
+      case 'strings': {
+        const last = ctx.getLastBinary();
+        if (!last) return L('strings: nenhum binário carregado — rode revm primeiro.');
+        const found = extractStrings(last.buffer, 4, 60);
+        return L(found.length ? found : ['(nenhuma string ASCII/UTF-16 com 4+ caracteres)']);
+      }
+      case 'pc': {
+        const sub = (args[0] || 'status').toLowerCase();
+        if (sub === 'start') return L(await ctx.startPcEmulator());
+        if (sub === 'stop') { ctx.stopPcEmulator(); return L('pc: desligado.'); }
+        return L(await cliEngine.pcStatus());
+      }
       case 'mcp': {
         const sub = (args[0] || 'url').toLowerCase();
         const list = ctx.getMcpServers();
         if (sub === 'url') return L(cliEngine.siteApiInfo().slice(0, 3));
         if (sub === 'manifest') return L(cliEngine.mcpManifest());
+        if (sub === 'connect' || sub === 'remote') {
+          const server = list.find(s => s.name === args[1]);
+          if (!server) return L(`mcp ${sub}: servidor não registrado "${args[1] || ''}" — use mcp add <nome> <url> antes.`);
+          if (sub === 'connect') return L(await cliEngine.mcpConnect(server));
+          if (!args[2]) return L('uso: mcp remote <nome> <ferramenta> [json]');
+          return L(await cliEngine.mcpRemoteCallTool(server, args[2], args.slice(3).join(' ')));
+        }
         if (sub === 'call') {
           if (!args[1]) return L('uso: mcp call <ferramenta> [json] — ferramentas: vessie.status vessie.models vessie.chat vessie.server vessie.pages');
           const json = args.slice(2).join(' ');

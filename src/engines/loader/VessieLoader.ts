@@ -12,6 +12,8 @@ export interface LoaderCallbacks {
   showGui?: (code: string, widgets: GuiWidget[]) => void;
   showHtml?: (html: string, title: string) => void;
   onTitle?: (title: string) => void;
+  /** Sincroniza a pasta escolhida para um destino (ex.: workspace git) — uso obrigatório de pastas. */
+  onFolderFiles?: (name: string, files: VlFile[]) => Promise<string[]>;
 }
 
 export function progressBar(pct: number, width = 26): string {
@@ -101,6 +103,11 @@ export async function runVessieSetup(opts: {
   }
 
   progress(18, `pasta selecionada: ${picked.name} (${picked.files.length} arquivo(s))`);
+  let syncLines: string[] = [];
+  if (cb.onFolderFiles) {
+    progress(24, `sincronizando pasta → workspace git (${picked.name})…`);
+    try { syncLines = await cb.onFolderFiles(picked.name, picked.files); } catch (e: any) { syncLines = [`[git sync] erro: ${e?.message || String(e)}`]; }
+  }
   const summary = await processLoadedFiles(picked.files, {
     ...cb,
     onProgress: (pct, label) => progress(18 + Math.round(pct * 0.72), label),
@@ -114,6 +121,7 @@ export async function runVessieSetup(opts: {
     `Pasta/pacote: ${picked.name} · arquivos: ${summary.lines.length ? '' : ''}${picked.files.length}`,
     `Tipos: HTML ${summary.counts.html} · JS ${summary.counts.js} · C# ${summary.counts.csharp} · bat/cmd ${summary.counts.batch} · VL ${summary.counts.vl} · outros ${summary.counts.other}`,
     rendered,
+    ...syncLines,
     ...summary.lines,
   ];
 }

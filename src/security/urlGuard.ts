@@ -25,6 +25,16 @@ export function allowedOrigins(opts: UrlGuardOptions = {}): Set<string> {
   if (po && po !== 'null') set.add(po);
   const appOrigin = opts.appOrigin ?? (typeof window !== 'undefined' ? window.location.origin : '');
   if (appOrigin) set.add(appOrigin);
+  // Servidores MCP registrados pelo usuário são padrão selecionado explícito -> permitidos
+  try {
+    const raw = localStorage.getItem('vessie-cli-mcp');
+    if (raw) {
+      for (const s of JSON.parse(raw) as Array<{ url?: string }>) {
+        const o = s.url ? originOf(s.url) : null;
+        if (o && o !== 'null') set.add(o);
+      }
+    }
+  } catch { /* ignore */ }
   return set;
 }
 

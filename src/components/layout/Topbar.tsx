@@ -7,7 +7,7 @@ import { ProviderCatalog } from '../ProviderCatalog';
 import { formatBytes } from '../../utils/format';
 import type { InstalledModel } from '../../types';
 
-export function Topbar(props: { onMenu: () => void; onToggleSidebar: () => void; onUnload: () => void; onOpenModelServer: () => void; onOpenSearch: () => void; onOpenSettings: () => void }) {
+export function Topbar(props: { onMenu: () => void; onToggleSidebar: () => void; onToggleConsole?: () => void; onUnload: () => void; onOpenModelServer: () => void; onOpenSearch: () => void; onOpenSettings: () => void }) {
   const app = useApp();
   const [open, setOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -82,6 +82,9 @@ export function Topbar(props: { onMenu: () => void; onToggleSidebar: () => void;
     <header className="lm-tabbar">
       <button className="lm-icon-btn lm-menu-btn" onClick={props.onMenu} aria-label="Abrir menu">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <button className="lm-icon-btn" onClick={props.onToggleConsole} aria-label="Abrir console DevTools do app" title="Console DevTools (Ctrl+`)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3.5 3L7 15M13 15.5h4"/></svg>
       </button>
       <button className="lm-icon-btn" onClick={props.onOpenSettings} aria-label="Configurações do modelo" title="Configurações">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"/></svg>

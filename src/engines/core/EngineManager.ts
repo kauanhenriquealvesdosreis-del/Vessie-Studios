@@ -41,7 +41,13 @@ export class EngineManager {
     this.loading = true;
     try {
       for (const [id, e] of this.engines) {
-        if (id !== engineId && e.getStatus().loadedModelId) await e.unloadModel();
+        if (id !== engineId && e.getStatus().loadedModelId) {
+          if (e.getStatus().busy) {
+            e.abort();
+            await new Promise<void>(r => setTimeout(r, 350));
+          }
+          await e.unloadModel();
+        }
       }
       await engine.initialize();
       await engine.loadModel(modelId.trim(), { onProgress });
@@ -58,7 +64,13 @@ export class EngineManager {
 
   async unloadActive() {
     const e = this.getActive();
-    if (e) await e.unloadModel();
+    if (e) {
+      if (e.getStatus().busy) {
+        e.abort();
+        await new Promise<void>(r => setTimeout(r, 350));
+      }
+      await e.unloadModel();
+    }
     this.activeEngineId = null;
     this.notify();
   }

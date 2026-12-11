@@ -22,6 +22,24 @@ export function addFolderNote(folder: string, note: string) {
   all[folder] = [...(all[folder] || []), note.trim()];
   writeJSON(FOLDER_MEM_KEY, all);
 }
+export function dedupeList(list: string[]): string[] {
+  const seen = new Set<string>();
+  return list.filter(item => { const k = item.trim(); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+}
+
+/** Remove notas duplicadas (e vazias) de todas as pastas. Retorna quantas saíram. */
+export function dedupeFolderNotes(): number {
+  const all = getFolderMemory();
+  let removed = 0;
+  for (const folder of Object.keys(all)) {
+    const before = all[folder].length;
+    all[folder] = dedupeList(all[folder]);
+    removed += before - all[folder].length;
+  }
+  if (removed) writeJSON(FOLDER_MEM_KEY, all);
+  return removed;
+}
+
 export function deleteFolderNote(folder: string, index: number) {
   const all = getFolderMemory();
   if (!all[folder]) return;

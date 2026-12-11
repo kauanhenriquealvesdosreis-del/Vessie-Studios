@@ -2,6 +2,29 @@
 import { getAllConversations, putConversation, deleteConversation, getConversation } from '../storage/db';
 import { uid, now } from '../utils/id';
 
+/** Compactação do histórico ENVIADO ao modelo (não altera o salvo): system + 1ª do usuário + cauda recente. */
+export function compactHistory(messages: ChatMessage[], maxChars = 12000): ChatMessage[] {
+  const total = messages.reduce((s, m) => s + m.content.length, 0);
+  if (total <= maxChars) return messages;
+  const system = messages.filter(m => m.role === 'system');
+  const firstUser = messages.find(m => m.role === 'user');
+  const tail: ChatMessage[] = [];
+  let budget = maxChars;
+  for (let i = messages.length - 1; i >= 0 && budget > 0; i--) {
+    const m = messages[i];
+    if (m.role === 'system' || m === firstUser) continue;
+    budget -= m.content.length;
+    if (budget < 0) break;
+    tail.unshift(m);
+  }
+  const kept = [...system, ...(firstUser ? [firstUser] : [])];
+  const merged: ChatMessage[] = [];
+  for (const m of [...kept, ...tail]) if (!merged.some(x => x.id === m.id)) merged.push(m);
+  merged.sort((a, b) => a.createdAt - b.createdAt);
+  const note: ChatMessage = { id: 'compacted-note', role: 'system', content: '[Histórico anterior compactado para caber no contexto.]', createdAt: (firstUser?.createdAt || 0) + 1 };
+  return [...system, note, ...merged.filter(m => m.role !== 'system')];
+}
+
 /** Uma conversa só "existe" para o usuário depois da primeira mensagem. */
 export function isStartedConversation(c: Conversation): boolean {
   return (c.messages?.length || 0) > 0;

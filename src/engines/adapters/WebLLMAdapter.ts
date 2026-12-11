@@ -29,6 +29,11 @@ export class WebLLMAdapter implements InferenceEngine {
   }
 
   async loadModel(modelId: string, options?: { onProgress?: (p: { text: string; progress?: number }) => void }): Promise<void> {
+    // Só modelos MLC pré-compilados da lista oficial — GGUF/safetensors arbitrários não são aceitos aqui.
+    const known = prebuiltAppConfig.model_list.some(m => m.model_id === modelId);
+    if (!known && this.loadedModelId !== modelId) {
+      throw new Error(`"${modelId}" não é um modelo MLC pré-compilado do WebLLM. Use um ID da lista (Runtime → WebLLM pré-compilados), Transformers.js para ONNX ou o provedor local para GGUF.`);
+    }
     if (this.engine) {
       await this.unloadModel();
     }
@@ -125,6 +130,7 @@ export class WebLLMAdapter implements InferenceEngine {
       name: this.name,
       ready: this.ready,
       busy: this.busy,
+      lifecycle: this.lastError ? 'error' as const : this.busy ? (this.loadedModelId ? 'generating' as const : 'loading' as const) : this.loadedModelId ? 'loaded' as const : this.ready ? 'ready' as const : 'uninitialized' as const,
       loadedModelId: this.loadedModelId,
       error: this.lastError,
       progress: this.progress,

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { buildVlPackage, parseVlPackage } from '../engines/loader/VlPackage';
 import { parseBatchTitle, runBatch } from '../engines/loader/BatchRunner';
-import { cliEngine } from '../engines/cli/CliEngine';
 import { buildIntegrationPrompt } from '../engines/api/PromptMaster';
+import { execCommand } from '../engines/cli/commandRunner';
 import { processLoadedFiles, progressBar, runVlContent } from '../engines/loader/VessieLoader';
 
 describe('pacote .VL', () => {
@@ -59,23 +59,24 @@ describe('BatchRunner (.bat/.cmd subconjunto)', () => {
   });
 });
 
-describe('Start-Desktop (Interface.vl)', () => {
-  it('abre o pacote embutido: HTML, título do batch e saídas', async () => {
-    let shown = '';
-    let title = '';
-    const lines = await cliEngine.startDesktop({
-      runJs: async () => ['[desktop] app.js carregado pelo loader .VL'],
-      runCSharp: () => ({ logs: ['[desktop] main.cs executado'], widgets: [{ type: 'text' as const, label: 'Vessie Desktop' }] }),
-      showHtml: html => { shown = html; },
-      onTitle: t => { title = t; },
-      showGui: () => undefined,
-    });
-    const text = lines.join('\n');
-    expect(text).toContain('Start-Desktop → abrindo Interface.vl');
-    expect(shown).toContain('Vessie Desktop');
-    expect(title).toBe('Vessie Desktop');
-    expect(text).toContain('[title] Vessie Desktop');
-    expect(text).toContain('via-cmd' === text ? '' : 'Pronto. Este .bat foi interpretado');
+describe('pc start (emulador no CLI)', () => {
+  it('comando pc start delega ao ctx e mostra a tela no terminal', async () => {
+    let started = false;
+    const ctx = {
+      getCwd: () => '/', setCwd: () => undefined, getFs: () => ({}), setFs: () => undefined,
+      navigate: () => undefined, ai: async () => '', runSandbox: async () => [], runNode: async () => ({ logs: [], files: {} }),
+      runCSharp: () => ({ logs: [], widgets: [] }), showGui: () => undefined, pickLocalFolder: async () => null,
+      startPcEmulator: async () => { started = true; return ['pc: ligado (disco.img)']; },
+      stopPcEmulator: () => undefined, pickBinaryFolder: async () => null, writeVirtualFile: () => undefined,
+      pickBinaryFile: async () => null, setLastBinary: () => undefined, getLastBinary: () => null,
+      models: [], downloadsActive: 0, conversationsCount: 0, storage: { usage: 0, quota: 0 },
+      serverRunning: true, setServerRunning: () => undefined, getMcpServers: () => [], setMcpServers: () => undefined,
+      engineStatus: () => 'nenhum',
+    } as never;
+    const { execCommand } = await import('../engines/cli/commandRunner');
+    const r = await execCommand('pc start', ctx, []);
+    expect(started).toBe(true);
+    expect(r.lines.join('\n')).toContain('pc: ligado');
   });
 
   it('Prompt Master cita MCP do site e ferramentas', () => {

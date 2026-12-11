@@ -1,76 +1,97 @@
 ﻿# Vessie AI Studio
 
-Plataforma web local para descobrir, baixar, gerenciar e executar modelos de IA no navegador (browser-only).
+Aplicação web para descobrir, baixar, gerenciar e executar modelos de IA **localmente no navegador** (sem backend próprio), com chat, servidor de modelos local, terminal com sandbox e emulador de PC.
 
-## Stack
-- React + Vite + TypeScript
-- Web Workers (download / inferência Transformers.js)
-- IndexedDB (`idb`) para metadados/config/histórico
-- OPFS (Origin Private File System) para arquivos de modelos
-- WebGPU (quando disponível) + fallback WASM (Transformers.js)
+**Publicado:** https://kauanhenriquealvesdosreis-del.github.io/Vessie-Studios/
+**Para agentes/IA:** leia [`AGENTS.md`](./AGENTS.md) antes de alterar o código.
 
-## O que é real nesta versão
-- **Discover (Hugging Face):** busca real via `https://huggingface.co/api/models` e detalhes via API do repo/árvore de arquivos.
-- **Download manager:** fila, progresso, pausa/retomada/cancelamento, escrita incremental em OPFS, persistência de estado no IndexedDB, recuperação de downloads interrompidos (marcados como pausados ao reiniciar).
-- **Storage:** metadados em IndexedDB, arquivos em OPFS, estimativa de quota (`navigator.storage.estimate`) e pedido de persistência (`navigator.storage.persist`).
-- **Hardware:** detecção real de WebGPU (`navigator.gpu`), info de storage/memória JS limitada pelo navegador.
-- **Engines:**
-  - **WebLLM (MLC):** carrega modelos pré-compilados do WebLLM (WebGPU). Streaming real.
-  - **Transformers.js:** roda em Web Worker, tenta WebGPU e faz fallback para WASM quando possível (modelos ONNX compatíveis).
-- **Chat:** conversas persistidas, streaming, stop, system prompt e parâmetros.
-- **Developer:** playground local + logs de atividade.
-- **Import local:** importa arquivos de modelo para OPFS.
+## Rodar localmente
 
-## Limitações honestas
-- 100% no navegador: **não há backend próprio** e **não há endpoint HTTP local embutido**. Para debug local existe `window.vessie`.
-- **GGUF não é executado** pelos engines WebLLM/Transformers.js neste app (pode ser armazenado/gerenciado, mas execução GGUF requer runtime específico não integrado aqui).
-- Compatibilidade de modelo é heurística + verificação de runtime; não é garantia de execução.
-- VRAM/RAM total não são expostas de forma confiável pela Web API.
-- Retomada de download depende de suporte a HTTP Range no servidor e de dados parciais no OPFS.
-
-## Instalação
 ```bash
 npm install
+npm run dev        # http://localhost:5173/
+npm run build      # gera dist/
+npm run test       # Vitest
+npm run devtools   # backend do React DevTools (porta 8097, opcional)
 ```
 
-## Desenvolvimento
-```bash
-npm run dev
-```
+## Abas (rotas)
 
-## Build
-```bash
-npm run build
-```
+| Rota | Função |
+|---|---|
+| `#/chat` | Conversa com o modelo carregado: streaming, anexos (arquivo/imagem/modelo), integrações (sandbox JS e RAG), memória compartilhada por pasta |
+| `#/model-server` | Engines (WebLLM, Transformers.js, servidor local), carregar/ejetar modelos, status Running/stopped, docs da API |
+| `#/library` | Modelos instalados (IndexedDB + OPFS), downloads, importação local e modelos dos provedores locais (LM Studio/Ollama) |
+| `#/lm-link` | Conectar provedor local (Ollama, LM Studio ou personalizado) e detectar seus modelos |
+| `#/model-search` | Buscar modelos no Hugging Face, ver arquivos/compatibilidade e baixar |
+| `#/CLI` | Terminal em tela cheia (sandbox) — ver abaixo |
 
-## Testes
-```bash
-npm run test
-```
+## Terminal (`#/CLI`)
 
-## Estrutura (principal)
-```text
+Comandos executam nas engines em `src/engines/` (não são simulados). Principais:
+
+- **Arquivos (VFS Linux):** `ls [pasta]`, `dir`, `dirs` (todas as pastas), `tree`, `cd`, `cat`, `echo`, `write`, `mkdir`, `rm` — FS virtual persistido, com `/home`, `/etc`, `/proc`, `/tmp`, `/saida`
+- **IA:** `ai <prompt>` (modelo carregado), `models`, `server start|stop|status`
+- **Execução:** `js <código>` (Worker sandbox), `node -e "<código>"` / `node <arq.js>` (Node-compatível em sandbox), `csharp <código>`, `gui <código>` (ImGui imediato), batch via loader (abaixo)
+- **Sistema:** `gpu` (WebGPU/WebGL), `audio beep <freq>`, `wasm bench`, `kernels`, `kernel run sum|matrix|gpu-add`, `mem`, `resources`, `sysinfo`
+- **Git:** `git init|status|add|commit -m|log|diff|clone|remote` — workspace em OPFS sincronizado pela pasta escolhida no `Vessie-Setup`; clone baixa o snapshot do GitHub e cria o commit inicial (o tarball não traz histórico)
+- **Engenharia reversa:** `revm` (1 executável: PE/ELF, seções, imports, strings, entropia) e `revm folder` (pasta Input inteira → relatórios em `/saida`); `memread <offset> [len] [rva]`, `strings`
+- **Otimização:** `optimize system` (dados locais) e `optimize code <arquivo>` (análise + versão otimizada em `/saida`)
+- **PC emulado:** `pc start|stop|status` — emulador x86 (v86/WASM) **dentro do CLI**: a tela aparece abaixo do terminal; BIOS/imagem de disco (.img/.iso) são escolhidas ao ligar. Um `.exe` isolado não roda sem um SO na imagem
+- **Loader:** `Vessie-Setup` escolhe uma pasta local, mostra progresso e executa/renderiza o conteúdo; `vl info|open|run <arquivo.vl>` carrega pacotes `.VL` (HTML+JS+C#+`.bat/.cmd` embutidos)
+- **API/MCP:** `api`, `api prompt` (baixa o Prompt Master de integração), `mcp url|json|manifest|call …`, `mcp remote …`, `deploy status|preflight|workflow`
+- **Alternativa:** o mesmo conjunto roda no console do navegador via `vessie.cli("...")` (DevTools, F12) e no console próprio do app (**Ctrl+`**)
+
+Ajuda completa: digite `help` no terminal.
+
+## Como os modelos executam
+
+- **WebLLM (MLC):** modelos pré-compilados, via WebGPU, com streaming.
+- **Transformers.js:** modelos ONNX em Web Worker (WebGPU quando disponível, senão WASM).
+- **Servidor local:** Ollama/LM Studio pela API compatível com OpenAI (provedor trocável com URL/modelo salvos por provedor, em LM Link). É também o caminho para modelos **GGUF**, que os engines do navegador não executam.
+- Um modelo só é tratado como carregado após confirmação do runtime.
+
+## Armazenamento e segurança
+
+- **IndexedDB:** configurações, histórico, downloads e registro de modelos.
+- **OPFS:** arquivos dos modelos baixados/importados e o workspace Git.
+- **URL Security:** requisições só para origens selecionadas (provedor atual, a própria origem, Hugging Face e MCPs registrados) — sem portas secundárias nem credenciais em URL.
+- **Privacidade:** telemetria desativada; serviços externos são contatados apenas para busca/download de modelos e para o provedor/MCP escolhido por você.
+
+## Limitações
+
+- Sem backend: a publicação no GitHub Pages é estática. O endpoint MCP usa a URL do site e as ferramentas executam no navegador com a aba aberta (`vessie.mcp.call` / `mcp call`); para MCPs externos existe cliente HTTP com diagnóstico (rede/CORS/timeout).
+- Browser não expõe RAM/VRAM totais nem memória de outros processos; valores exibidos são heap JS, storage e estimativas rotuladas.
+- O emulador v86 roda um SO a partir de imagem fornecida por você; `node`, C# e `.bat/.cmd` são subconjuntos reais executados em sandbox (não são os runtimes oficiais completos).
+
+## Deploy
+
+Push na `main` dispara `.github/workflows/deploy.yml` (build + GitHub Pages com base `/Vessie-Studios/`). Na primeira vez, em *Settings → Pages*, escolha *Source: GitHub Actions*.
+
+## Estrutura do projeto
+
+```
 src/
-  components/layout/      # Sidebar, Topbar, StatusBar
-  pages/                  # Dashboard, Discover, MyModels, Chat, Runtime, Developer, Settings
-  contexts/               # AppContext (estado global)
-  core/                   # EventBus
-  discovery/              # HuggingFaceClient
-  downloads/              # DownloadManager
-  engines/                # WebLLMAdapter, TransformersAdapter, EngineManager
-  hardware/               # HardwareManager
-  models/                # ModelManager
-  chat/                   # ChatManager
-  storage/                # db (IndexedDB) + StorageManager (OPFS)
-  workers/                # download.worker.ts, transformers.worker.ts
-  types/                  # Tipos
-  utils/                  # format/id helpers
-  tests/                  # Vitest
+  pages/        Chat · Model Server · Library · LM Link · Model Search · CLI
+  components/   layout · console DevTools próprio · catálogo de provedores
+  engines/      core · adapters · providers · api (MCP) · cli · loader (.VL/batch)
+                csharp (ImGui) · wasm · webgpu · git · node · emulator (v86)
+                reverse · optimizer · deploy
+  chat/         conversas, memória de pastas/RAG, integrações
+  discovery/    cliente Hugging Face
+  downloads/    fila de downloads (Worker + OPFS)
+  hardware/     diagnóstico WebGPU/storage/memória
+  models/       biblioteca local (IndexedDB + OPFS)
+  storage/      IndexedDB + OPFS
+  security/     guarda de URLs
+  workers/      download · transformers · sandbox
+  contexts/     estado global + roteamento por hash
+  tests/        Vitest
 ```
 
-## Solução de problemas
-- **WebGPU indisponível:** use Chrome/Edge atualizado com GPU habilitada. O app mostrará diagnóstico.
-- **Falha ao carregar modelo WebLLM:** confirme WebGPU e tente um modelo menor pré-compilado.
-- **Falha no Transformers.js:** tente um modelo ONNX menor (ex.: `Xenova/distilgpt2`).
-- **Quota insuficiente:** remova modelos/arquivos no My Models ou libere espaço do navegador.
-- **Download pausado após fechar aba:** reabra o app e clique em Retomar (se o servidor suportar Range).
+## Problemas comuns
+
+- **"Outra instância do Vite" ao rodar `npm run dev`:** já existe um servidor na porta 5173 — use-o, feche o terminal antigo (Ctrl+C) ou remova `node_modules/.vite/lock/*.json` se o lock estiver fantasma.
+- **WebGPU indisponível:** use Chrome/Edge atualizado; o diagnóstico aparece no Model Server e com `gpu` no CLI.
+- **Provedor local não conecta:** inicie o Ollama/LM Studio, confira porta e CORS; `mcp connect`/`mcp remote` mostram o motivo.
+- **Download pausado ao reabrir:** clique em Retomar na Library (requer suporte a Range do servidor).

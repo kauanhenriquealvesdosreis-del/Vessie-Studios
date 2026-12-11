@@ -10,6 +10,8 @@ import { LmLinkPage } from './pages/LmLink';
 import { CliPage } from './pages/Cli';
 import { ExitTransition } from './components/layout/ExitTransition';
 import { getMcpUrl, handleMcpCall } from './engines/api/McpBridge';
+import { installConsoleBridge } from './engines/cli/ConsoleBridge';
+import { DevConsole } from './components/console/DevConsole';
 import { engineManager } from './engines/core/EngineManager';
 import { downloadManager } from './downloads/DownloadManager';
 import { modelManager } from './models/ModelManager';
@@ -75,6 +77,7 @@ function AppInner() {
   const [collapsed, setCollapsed] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [devConsoleOpen, setDevConsoleOpen] = useState(false);
   const [exitingCli, setExitingCli] = useState(false);
   const [justExited, setJustExited] = useState(false);
 
@@ -93,12 +96,28 @@ function AppInner() {
 
   useEffect(() => {
     (window as any).vessie = { engineManager, downloadManager, modelManager, StorageManager, version: '0.2.0', mcp: { url: getMcpUrl(), call: handleMcpCall } };
+    installConsoleBridge(p => app.setPage(p));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => { setNavOpen(false); }, [app.page]);
+
+  // `shutdown` vindo do DevConsole/bridge: se não estiver no CLI, navega p/ lá e redispara (CliPage executa o fechamento).
+  useEffect(() => {
+    const onShutdownReq = () => {
+      if (app.page === 'cli') return;
+      app.setPage('cli');
+      setTimeout(() => { try { window.dispatchEvent(new CustomEvent('vessie-shutdown-request')); } catch { /* ignore */ } }, 500);
+    };
+    window.addEventListener('vessie-shutdown-request', onShutdownReq);
+    return () => window.removeEventListener('vessie-shutdown-request', onShutdownReq);
+  }, [app.page]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const onResize = () => { if (window.innerWidth > 1024) setNavOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSettingsOpen(false); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+      if (e.ctrlKey && e.code === 'Backquote') { e.preventDefault(); setDevConsoleOpen(v => !v); }
+    };
     window.addEventListener('resize', onResize);
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener('resize', onResize); window.removeEventListener('keydown', onKey); };
@@ -111,7 +130,7 @@ function AppInner() {
       case 'library': return <MyModels />;
       case 'lm-link': return <LmLinkPage />;
       case 'model-search': return <Discover />;
-      case 'cli': return <CliPage onExitRequest={handleExitCli} />;
+      case 'cli': return <CliPage onExitRequest={handleExitCli} onOpenDevConsole={() => setDevConsoleOpen(true)} />;
       default: return <ChatPage onRequestLoadModel={() => app.setPage('model-server')} />;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -129,6 +148,7 @@ function AppInner() {
       {navOpen && <button className="mobile-backdrop" aria-label="Fechar menu" onClick={() => setNavOpen(false)} />}
       <div className="lm-main">
         <Topbar
+          onToggleConsole={() => setDevConsoleOpen(v => !v)}
           onMenu={() => setNavOpen(v => !v)}
           onToggleSidebar={() => window.innerWidth <= 1024 ? setNavOpen(v => !v) : setCollapsed(v => !v)}
           onUnload={() => void engineManager.unloadActive()}
@@ -138,6 +158,7 @@ function AppInner() {
         />
         <main className="lm-content">{page}</main>
       </div>
+      <DevConsole open={devConsoleOpen} onClose={() => setDevConsoleOpen(false)} navigate={p => app.setPage(p)} />
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {exitingCli && app.page === 'cli' && <ExitTransition onDone={finishExitCli} />}
     </div>

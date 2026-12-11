@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { tokenize } from '../engines/cli/commandRunner';
-import { isDir, listDir, mkdir, normalizePath, readFile, removePath, writeFile } from '../engines/cli/virtualFs';
+import { isDir, listAllDirs, listDir, mkdir, normalizePath, readFile, removePath, seedFs, writeFile } from '../engines/cli/virtualFs';
 import { compressTextToBase64, decompressBase64ToText, instantiateWasmAdd, minifyText } from '../engines/cli/systemInfo';
 import { buildSuggestions } from '../engines/cli/suggest';
+import { consoleHelpLines, filterConsoleLines } from '../engines/cli/ConsoleBridge';
 
 describe('tokenize', () => {
   it('respeita aspas', () => {
@@ -22,11 +23,39 @@ describe('virtualFs', () => {
   });
 });
 
+describe('VFS Linux semeado', () => {
+  it('tem a árvore de pastas de um OS (home/etc/proc/tmp…)', () => {
+    const fs = seedFs();
+    const dirs = listAllDirs(fs);
+    for (const d of ['/', '/home/', '/home/user/', '/etc/', '/proc/', '/tmp/', '/usr/bin/', '/saida/']) {
+      expect(dirs).toContain(d);
+    }
+    expect(readFile(fs, '/etc/os-release')).toContain('VessieOS');
+    expect(listDir(fs, '/home')).toContain('user/');
+    expect(listDir(fs, '/')).toContain('etc/');
+  });
+});
+
 describe('wasm', () => {
   it('instancia módulo WASM real e soma', async () => {
     const add = await instantiateWasmAdd();
     expect(add(20, 22)).toBe(42);
     expect(add(-5, 5)).toBe(0);
+  });
+});
+
+describe('console do DevTools (bridge)', () => {
+  it('documenta vessie.cli / aliases', () => {
+    const lines = consoleHelpLines().join('\n');
+    expect(lines).toContain('vessie.cli("help")');
+    expect(lines).toContain('vessie.mcp.call');
+    expect(lines).toContain('namespace vessie.*');
+  });
+
+  it('filtra linhas do console por texto', () => {
+    const lines = [{ text: 'git status' }, { text: 'ola mundo' }, { text: 'GIT log' }];
+    expect(filterConsoleLines(lines, 'git').map(l => l.text)).toEqual(['git status', 'GIT log']);
+    expect(filterConsoleLines(lines, '').length).toBe(3);
   });
 });
 

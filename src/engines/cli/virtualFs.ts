@@ -4,10 +4,27 @@ export type FsRecord = Record<string, string>;
 const KEY = 'vessie-cli-fs';
 
 export function seedFs(): FsRecord {
-  return {
-    '/readme.txt': 'Bem-vindo ao terminal do Vessie AI Studio.\nDigite "help" para listar os comandos.\nUse "ai <prompt>" para falar com o modelo carregado.',
-    '/notas.txt': 'Projeto: terminal web com WASM + WebGL + WebGPU + WebAudio.\nSandbox JS roda em Web Worker isolado.',
-  };
+  const dirs = ['/', '/home/', '/home/user/', '/tmp/', '/bin/', '/sbin/', '/etc/', '/usr/', '/usr/bin/', '/var/', '/var/tmp/', '/dev/', '/proc/', '/mnt/', '/opt/', '/saida/'];
+  const fs: FsRecord = {};
+  for (const d of dirs) fs[d] = '';
+  fs['/readme.txt'] = 'Bem-vindo ao terminal do Vessie AI Studio.\nDigite "help" para listar os comandos.\nUse "ai <prompt>" para falar com o modelo carregado.';
+  fs['/notas.txt'] = 'Projeto: terminal web com WASM + WebGL + WebGPU + WebAudio.\nSandbox JS roda em Web Worker isolado.';
+  fs['/etc/os-release'] = 'NAME="VessieOS (sandbox)"\nID=vessie\nPRETTY_NAME="VessieOS 0.2 (Web)"\nHOME_URL="https://kauanhenriquealvesdosreis-del.github.io/Vessie-Studios/"';
+  fs['/home/user/readme.txt'] = 'Área do usuário no VFS Linux do sandbox.\nls: lista a pasta atual · dirs: todas as pastas · tree: árvore completa.';
+  return fs;
+}
+
+/** Todas as pastas do VFS (marcadores de diretório + prefixos de caminhos), ordenadas. */
+export function listAllDirs(fs: FsRecord): string[] {
+  const dirs = new Set<string>(['/']);
+  for (const key of Object.keys(fs)) {
+    const parts = key.split('/').filter(Boolean);
+    for (let i = 1; i <= parts.length; i++) {
+      const p = '/' + parts.slice(0, i).join('/');
+      if (key.endsWith('/') || i < parts.length) dirs.add(p.endsWith('/') ? p : `${p}/`);
+    }
+  }
+  return [...dirs].sort();
 }
 
 export function loadFs(): FsRecord {

@@ -1,7 +1,54 @@
-﻿import { pipeline, env, TextStreamer, type TextGenerationPipeline } from '@huggingface/transformers';
+﻿import { pipeline, env, TextStreamer } from '@huggingface/transformers';
 
-// Configure for browser
-env.allowLocalModels = false;
+// Arquivos locais (OPFS) têm prioridade via interceptador de fetch abaixo;
+// o que não estiver no OPFS continua vindo do cache/remoto do Transformers.js.
+env.allowLocalModels = true;
+env.allowRemoteModels = true;
+
+let currentModelId = '';
+
+function sanitizeSegment(s: string): string {
+  return s.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').slice(0, 180);
+}
+function modelDirName(modelId: string): string {
+  return sanitizeSegment(modelId.replace(/\//g, '__'));
+}
+
+async function tryOpfsFile(url: string): Promise<Response | null> {
+  if (!currentModelId) return null;
+  let pathname: string;
+  try { pathname = new URL(url).pathname; } catch { return null; }
+  const marker = `/${currentModelId}/`;
+  const idx = pathname.indexOf(marker);
+  let rel = '';
+  if (idx >= 0) {
+    rel = pathname.slice(idx + marker.length);
+    rel = rel.replace(/^resolve\/[^/]+\//, '');
+  } else {
+    rel = pathname.split('/').pop() || '';
+  }
+  if (!rel) return null;
+  try {
+    const root = await (navigator.storage as any).getDirectory();
+    let dir: FileSystemDirectoryHandle = await (await root.getDirectoryHandle('models', { create: false })).getDirectoryHandle(modelDirName(currentModelId), { create: false });
+    const parts = rel.split('/').filter(Boolean).map(decodeURIComponent);
+    const fileName = sanitizeSegment(parts.pop() || '');
+    for (const part of parts) dir = await dir.getDirectoryHandle(sanitizeSegment(part), { create: false });
+    const handle = await dir.getFileHandle(fileName, { create: false });
+    const file = await handle.getFile();
+    return new Response(file, { headers: { 'Content-Type': file.type || 'application/octet-stream' } });
+  } catch { return null; }
+}
+
+const originalFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = (async (input: any, init?: any) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url;
+  if (typeof url === 'string') {
+    const local = await tryOpfsFile(url).catch(() => null);
+    if (local) return local;
+  }
+  return originalFetch(input, init);
+}) as typeof fetch;
 
 type WorkerMsg =
   | { type: 'load'; modelId: string; task: string; dtype?: string; device?: string }
@@ -10,7 +57,6 @@ type WorkerMsg =
   | { type: 'dispose' };
 
 let generator: any = null;
-let loadedModelId: string | null = null;
 let abortFlag = false;
 
 function post(msg: any) { (self as any).postMessage(msg); }
@@ -23,8 +69,8 @@ self.onmessage = async (e: MessageEvent<WorkerMsg>) => {
       if (generator) {
         try { await (generator as any).dispose?.(); } catch { /* */ }
         generator = null;
-        loadedModelId = null;
       }
+      currentModelId = msg.modelId;
       post({ type: 'progress', text: `Baixando/carregando ${msg.modelId}...`, progress: 0.05 });
       const task = (msg.task || 'text-generation') as any;
       const opts: any = {
@@ -42,8 +88,7 @@ self.onmessage = async (e: MessageEvent<WorkerMsg>) => {
       else {
         // try webgpu
         try {
-          // @ts-ignore
-          if (self.navigator?.gpu) opts.device = 'webgpu';
+          if ((self.navigator as any)?.gpu) opts.device = 'webgpu';
         } catch { /* */ }
       }
       if (msg.dtype) opts.dtype = msg.dtype;
@@ -60,7 +105,6 @@ self.onmessage = async (e: MessageEvent<WorkerMsg>) => {
           throw err;
         }
       }
-      loadedModelId = msg.modelId;
       post({ type: 'loaded', modelId: msg.modelId });
       return;
     }
@@ -122,7 +166,7 @@ self.onmessage = async (e: MessageEvent<WorkerMsg>) => {
     if (msg.type === 'dispose') {
       if (generator) { try { await (generator as any).dispose?.(); } catch { /* */ } }
       generator = null;
-      loadedModelId = null;
+      currentModelId = '';
       post({ type: 'disposed' });
       return;
     }

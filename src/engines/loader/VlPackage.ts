@@ -26,7 +26,16 @@ export function parseVlPackage(text: string): VlPackage {
     if (endIdx >= 0) content = content.slice(0, endIdx);
     content = content.replace(/\n$/, '');
     if (!path) { errors.push(`Bloco ${i} sem caminho.`); continue; }
-    files.push({ path, content });
+    // Saneamento anti-traversal: nada de "..", absolutos ou duplicados; limite de arquivos.
+    const segments = path.split('/').filter(s => s !== '' && s !== '.');
+    if (segments.some(s => s === '..')) { errors.push(`Bloco ${i}: caminho rejeitado (path traversal): ${path}`); continue; }
+    if (path.startsWith('/') || /^[a-zA-Z]:/.test(path)) { errors.push(`Bloco ${i}: caminho absoluto rejeitado: ${path}`); continue; }
+    const cleanPath = segments.join('/');
+    if (files.some(f => f.path === cleanPath)) errors.push(`Bloco ${i}: caminho duplicado (último vence): ${cleanPath}`);
+    const existingIdx = files.findIndex(f => f.path === cleanPath);
+    if (existingIdx >= 0) files.splice(existingIdx, 1);
+    if (files.length >= 500) { errors.push('Limite de 500 arquivos por pacote atingido; demais blocos ignorados.'); break; }
+    files.push({ path: cleanPath, content });
   }
   if (!files.length && !text.includes('#VL1')) {
     files.push({ path: 'arquivo.txt', content: text });

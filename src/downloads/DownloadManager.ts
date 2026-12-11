@@ -3,6 +3,7 @@ import { getAllDownloads, putDownload, deleteDownload, getDownload, putModel, ge
 import { StorageManager } from '../storage/StorageManager';
 import { uid, now } from '../utils/id';
 import { EventBus } from '../core/EventBus';
+import { Sha256 } from './sha256';
 
 type DLMap = {
   updated: DownloadTask;
@@ -14,6 +15,7 @@ class DownloadManagerImpl {
   private tasks = new Map<string, DownloadTask>();
   private listeners = new Set<() => void>();
   private maxConcurrent = 2;
+  private lastPersist = new Map<string, number>();
   readonly events = new EventBus<{ log: { type: 'info' | 'error' | 'success'; message: string } }>();
 
   async init() {
@@ -36,9 +38,21 @@ class DownloadManagerImpl {
     if (this.worker) return this.worker;
     this.worker = new Worker(new URL('../workers/download.worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e) => this.onWorkerMessage(e.data);
-    this.worker.onerror = (e) => {
+    this.worker.onerror = async (e) => {
       console.error('Download worker error', e);
       this.events.emit('log', { type: 'error', message: `Worker de download falhou: ${e.message}` });
+      this.worker = null;
+      for (const t of this.tasks.values()) {
+        if (t.status === 'downloading') {
+          t.status = 'failed';
+          t.error = `Worker de download falhou: ${e.message}`;
+          t.speed = 0;
+          t.updatedAt = now();
+          await putDownload(t);
+        }
+      }
+      this.notify();
+      this.pumpQueue();
     };
     return this.worker;
   }
@@ -62,14 +76,32 @@ class DownloadManagerImpl {
       t.progress = t.totalBytes > 0 ? Math.min(100, (t.downloadedBytes / t.totalBytes) * 100) : 0;
       t.status = 'downloading';
       t.updatedAt = now();
-      // persist occasionally (not every tick) - but keep simple: persist
-      await putDownload(t);
+      const last = this.lastPersist.get(t.id) || 0;
+      if (now() - last >= 2000) {
+        this.lastPersist.set(t.id, now());
+        await putDownload(t);
+      }
       this.notify();
     } else if (msg.type === 'complete') {
       t.downloadedBytes = msg.downloadedBytes;
       t.totalBytes = msg.totalBytes || msg.downloadedBytes;
-      t.progress = 100;
       t.speed = 0;
+      t.status = 'verifying';
+      t.updatedAt = now();
+      await putDownload(t);
+      this.notify();
+      const integrityError = await this.verifyIntegrity(t, msg.sha256);
+      if (integrityError) {
+        t.status = 'failed';
+        t.error = integrityError;
+        t.updatedAt = now();
+        await putDownload(t);
+        this.events.emit('log', { type: 'error', message: `Integridade falhou (${t.fileName}): ${integrityError}` });
+        this.notify();
+        this.pumpQueue();
+        return;
+      }
+      t.progress = 100;
       t.status = 'completed';
       t.updatedAt = now();
       await putDownload(t);
@@ -102,6 +134,38 @@ class DownloadManagerImpl {
       this.events.emit('log', { type: 'error', message: `Falha no download ${t.fileName}: ${msg.error}` });
       this.notify();
       this.pumpQueue();
+    }
+  }
+
+  /** Tamanho final + SHA-256 (incremental, via stream) antes de registrar como instalado. */
+  private async verifyIntegrity(t: DownloadTask, workerSha256?: string): Promise<string | null> {
+    try {
+      const actualSize = await StorageManager.getFileSize(t.modelId, t.fileName);
+      const expected = t.totalBytes || 0;
+      if (expected > 0 && actualSize !== expected) {
+        return `tamanho divergente (esperado ${expected}, gravado ${actualSize}) — arquivo não registrado`;
+      }
+      if (t.sha256) {
+        let actual = workerSha256;
+        if (!actual) {
+          const file = await StorageManager.getFile(t.modelId, t.fileName);
+          if (!file) return 'arquivo não encontrado no OPFS para verificar';
+          const hasher = new Sha256();
+          const reader = file.stream().getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) hasher.update(value);
+          }
+          actual = hasher.hex();
+        }
+        if (actual.toLowerCase() !== t.sha256.toLowerCase()) {
+          return `SHA-256 divergente (esperado ${t.sha256.slice(0, 12)}…, obtido ${actual.slice(0, 12)}…) — arquivo corrompido`;
+        }
+      }
+      return null;
+    } catch (e: any) {
+      return `falha ao verificar integridade: ${e?.message || String(e)}`;
     }
   }
 
@@ -165,6 +229,7 @@ class DownloadManagerImpl {
       speed: 0,
       progress: 0,
       status: 'queued',
+      sha256: file.sha256,
       createdAt: now(),
       updatedAt: now(),
     };
@@ -220,7 +285,7 @@ class DownloadManagerImpl {
     t.updatedAt = now();
     await putDownload(t);
     this.notify();
-    w.postMessage({ type: 'start', taskId: t.id, url: t.url, modelId: t.modelId, fileName: t.fileName, offset });
+    w.postMessage({ type: 'start', taskId: t.id, url: t.url, modelId: t.modelId, fileName: t.fileName, offset, etag: t.etag, expectedSize: t.totalBytes || undefined, expectedSha256: t.sha256 });
   }
 
   async pause(taskId: string) {
@@ -260,10 +325,19 @@ class DownloadManagerImpl {
   async remove(taskId: string) {
     const t = this.tasks.get(taskId);
     if (!t) return;
-    if (t.status === 'downloading') await this.cancel(taskId);
+    if (t.status === 'downloading') {
+      this.ensureWorker().postMessage({ type: 'cancel', taskId });
+      for (let i = 0; i < 60; i++) {
+        await new Promise<void>(r => setTimeout(r, 50));
+        if (this.tasks.get(taskId)?.status === 'cancelled') break;
+      }
+    }
+    try { await StorageManager.deleteFile(t.modelId, t.fileName); } catch { /* ignore */ }
     this.tasks.delete(taskId);
+    this.lastPersist.delete(taskId);
     await deleteDownload(taskId);
     this.notify();
+    this.pumpQueue();
   }
 
   async retry(taskId: string) { return this.resume(taskId); }

@@ -132,11 +132,42 @@ export const StorageManager = {
     };
   },
 
-  async clearCompletedDownloadMeta() {
+  /** Auditoria somente-leitura: pastas OPFS sem metadados, arquivos listados ausentes e downloads incompletos. */
+  async auditStorage(): Promise<{ orphanDirs: string[]; missingFiles: string[]; incompleteDownloads: number }> {
+    const models = await getAllModels();
+    const downloads = await getAllDownloads();
+    const knownDirs = new Set(models.map(m => modelDirName(m.id)));
+    const orphanDirs: string[] = [];
+    try {
+      const root = await getRoot();
+      const modelsDir = await root.getDirectoryHandle('models', { create: false });
+      const anyDir: any = modelsDir as any;
+      const iterable = anyDir.values?.() ?? anyDir.entries?.() ?? anyDir[Symbol.asyncIterator]?.();
+      if (iterable) {
+        for await (const entry of iterable as AsyncIterable<any>) {
+          const handle = Array.isArray(entry) ? entry[1] : entry;
+          if (handle?.kind === 'directory' && !knownDirs.has(handle.name)) orphanDirs.push(handle.name);
+        }
+      }
+    } catch { /* pasta models ainda não existe */ }
+    const missingFiles: string[] = [];
+    for (const m of models) {
+      for (const f of m.files) {
+        const size = await this.getFileSize(m.id, f.name);
+        if (size === 0 && f.size > 0) missingFiles.push(`${m.id}/${f.name}`);
+      }
+    }
+    const incompleteDownloads = downloads.filter(d => ['queued', 'downloading', 'paused', 'failed', 'verifying'].includes(d.status)).length;
+    return { orphanDirs, missingFiles, incompleteDownloads };
+  },
+
+  async clearCompletedDownloadMeta(): Promise<number> {
     const downloads = await getAllDownloads();
     const { deleteDownload } = await import('./db');
+    let removed = 0;
     for (const d of downloads) {
-      if (d.status === 'completed' || d.status === 'cancelled') await deleteDownload(d.id);
+      if (d.status === 'completed' || d.status === 'cancelled') { await deleteDownload(d.id); removed++; }
     }
+    return removed;
   },
 };

@@ -11,7 +11,7 @@ export const COMMAND_NAMES = [
   'compress', 'decompress', 'optimize', 'hash', 'encode', 'decode', 'js', 'ai',
   'models', 'server', 'open', 'gpu', 'audio', 'wasm', 'kernels', 'kernel',
   'csharp', 'cs', 'gui', 'imgui', 'deploy', 'vessie-setup', 'vl', 'start-desktop',
-  'mem', 'resources', 'rest', 'mcp', 'api', 'fetch', 'sysinfo', 'history', 'clear', 'chat', 'exit',
+  'mem', 'resources', 'rest', 'mcp', 'api', 'git', 'node', 'pc', 'devtools', 'fetch', 'sysinfo', 'history', 'clear', 'chat', 'exit',
 ];
 
 const SUBCOMMANDS: Record<string, string[]> = {
@@ -21,13 +21,16 @@ const SUBCOMMANDS: Record<string, string[]> = {
   kernels: ['list'],
   kernel: ['run'],
   open: ['chat', 'library', 'model-server', 'lm-link', 'model-search', 'cli'],
-  optimize: ['json', 'css', 'js', 'text'],
+  optimize: ['system', 'code ', 'json', 'css', 'js', 'text'],
   audio: ['beep'],
   wasm: ['bench', 'info'],
   gpu: ['info', 'kernel'],
   deploy: ['status', 'preflight', 'workflow'],
   vl: ['info', 'open', 'run'],
   api: ['status', 'prompt'],
+  pc: ['status', 'check'],
+  git: ['init', 'status', 'add ', 'commit ', 'log', 'diff', 'clone ', 'remote'],
+  node: ['--version', '-e ', 'bench'],
 };
 
 const SUBCOMMANDS_L2: Record<string, string[]> = {

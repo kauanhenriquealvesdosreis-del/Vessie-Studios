@@ -9,8 +9,13 @@ import { detectPagesInfo, downloadTextFile, workflowYaml } from '../deploy/GitHu
 import { buildMcpConfig, buildMcpManifest, getAppRouteUrls, getMcpUrl, getRestBaseUrl, getSiteBaseUrl, handleMcpCall, MCP_TOOLS } from '../api/McpBridge';
 import { parseVlPackage, runVessieSetup, runVlContent, type LoaderCallbacks, type VlFile } from '../loader';
 import { buildIntegrationPrompt } from '../api/PromptMaster';
-import interfaceVl from '../Interface.vl?raw';
 import { getWebGLInfo } from './systemInfo';
+import { formatBinaryReport, parseBinary } from '../reverse/PeParser';
+import { analyzeCode, kindFromPath, optimizeLocalData } from '../optimizer/OptimizeEngine';
+import { checkEmulatorAssets, pcEmulator } from '../emulator/V86Engine';
+import { mcpRemoteCall, mcpRemoteInitialize, mcpRemoteListTools, type McpRemoteServer } from '../api/McpClient';
+import { GitEngine } from '../git/GitEngine';
+import { nodeVersionLines } from '../node/NodeRuntime';
 
 function fmtBytes(n: number): string {
   if (!n) return '0 B';
@@ -114,12 +119,6 @@ class CliEngineImpl {
     ];
   }
 
-  /** Start-Desktop: equivalente a abrir o pacote embutido Interface.vl. */
-  async startDesktop(cb: LoaderCallbacks): Promise<string[]> {
-    const lines = await this.vlRun(interfaceVl, 'Interface.vl', cb);
-    return ['Start-Desktop → abrindo Interface.vl (HTML+JS+C#+start.bat)', ...lines];
-  }
-
   /** Prompt Master de integração (REST API + MCP) para outro projeto — baixa como .md. */
   apiPrompt(): string[] {
     const md = buildIntegrationPrompt();
@@ -129,6 +128,104 @@ class CliEngineImpl {
       `MCP do site: ${getMcpUrl()}`,
       'Cole o conteúdo em outra IA/projeto para integrar pela API REST + MCP.',
     ];
+  }
+
+  /* Engenharia reversa: análise estática real do binário selecionado */
+  analyzeBinary(buffer: ArrayBuffer, name: string): string[] {
+    const info = parseBinary(buffer);
+    return [`[revm] ${name}`, ...formatBinaryReport(info, buffer)];
+  }
+
+  /** Otimiza dados locais reais (conversas vazias, logs, metadados, notas duplicadas) e mede o efeito. */
+  async storageAudit(): Promise<string[]> {
+    const { StorageManager } = await import('../../storage/StorageManager');
+    const a = await StorageManager.auditStorage();
+    return [
+      `storage audit: pastas órfãs no OPFS (sem registro): ${a.orphanDirs.length ? a.orphanDirs.join(', ') : 'nenhuma'}`,
+      `arquivos listados mas ausentes/vazios: ${a.missingFiles.length ? a.missingFiles.join(', ') : 'nenhum'}`,
+      `downloads incompletos (fila/pausados/falhos): ${a.incompleteDownloads}`,
+      'auditoria somente-leitura — nada foi apagado (use optimize system p/ limpezas seguras).',
+    ];
+  }
+
+  async optimizeSystem(): Promise<string[]> {
+    return optimizeLocalData();
+  }
+
+  /** Cliente MCP nativo (HTTP) para servidores registrados — com diagnóstico rede/CORS/timeout. */
+  async mcpConnect(server: McpRemoteServer): Promise<string[]> {
+    const init = await mcpRemoteInitialize(server);
+    if (!init.ok) return [`mcp connect ${server.name}: ${init.detail}`];
+    const list = await mcpRemoteListTools(server);
+    return [init.detail, list.ok ? `${list.detail}: ${(list.tools || []).join(', ') || '(nenhuma)'}` : list.detail];
+  }
+
+  async mcpRemoteCallTool(server: McpRemoteServer, tool: string, argsJson: string): Promise<string[]> {
+    let args: Record<string, unknown> = {};
+    if (argsJson) {
+      try { args = JSON.parse(argsJson) as Record<string, unknown>; }
+      catch { return ['mcp remote: JSON de argumentos inválido']; }
+    }
+    const r = await mcpRemoteCall(server, tool, args);
+    if (!r.ok) return [r.detail];
+    return [r.detail, ...JSON.stringify(r.result, null, 2).split('\n')];
+  }
+
+  /* Git local (workspace OPFS sincronizado pelo Vessie-Setup) */
+  private gitWorkspaceName(): string {
+    try { return localStorage.getItem('vessie-git-workspace') || 'meu-projeto'; } catch { return 'meu-projeto'; }
+  }
+  private git(): GitEngine { return new GitEngine(this.gitWorkspaceName()); }
+  private setGitWorkspace(name: string) {
+    try { localStorage.setItem('vessie-git-workspace', name); } catch { /* ignore */ }
+  }
+
+  async gitInit(name?: string): Promise<string[]> {
+    if (name) this.setGitWorkspace(name);
+    const g = this.git();
+    const lines = await g.init();
+    lines.push(`workspace atual: ${g.getWorkspace()} (sincronize uma pasta com Vessie-Setup)`);
+    return lines;
+  }
+
+  async gitSyncFolder(name: string, files: VlFile[]): Promise<string[]> {
+    const g = this.git();
+    const lines = await g.syncFolder(name, files);
+    this.setGitWorkspace(g.getWorkspace());
+    return lines;
+  }
+
+  async gitStatus(): Promise<string[]> { return this.git().status(); }
+  async gitAdd(spec: string): Promise<string[]> { return this.git().add(spec); }
+  async gitCommit(message: string): Promise<string[]> { return this.git().commit(message); }
+  async gitLog(): Promise<string[]> { return this.git().log(); }
+  async gitDiff(spec?: string): Promise<string[]> { return this.git().diff(spec); }
+
+  async gitClone(url: string, dir?: string): Promise<string[]> {
+    const g = this.git();
+    const lines = await g.clone(url, dir);
+    this.setGitWorkspace(g.getWorkspace());
+    return lines;
+  }
+
+  async gitRemoteAdd(name: string, url: string): Promise<string[]> { return this.git().addRemote(name, url); }
+  async gitRemotes(): Promise<string[]> { return this.git().remotes(); }
+
+  /* Node-compat em sandbox (Worker + host WASM) — não é o binário oficial */
+  nodeVersion(): string[] { return nodeVersionLines(); }
+
+  /** Status/verificação do emulador de PC (v86/WASM) — a tela roda no app PC do desktop. */
+  async pcStatus(): Promise<string[]> {
+    return [
+      `emulador: ${pcEmulator.running ? `ligado (${pcEmulator.disk || 'sem disco'})` : 'desligado'} — rode "pc start" aqui no CLI p/ ligar com BIOS+imagem (tela abaixo do terminal)`,
+      'verificando assets remotos (lib/WASM/BIOS)…',
+      ...(await checkEmulatorAssets()),
+      'obs.: .exe isolado NÃO roda sozinho — é preciso um SO dentro da imagem de disco (.img/.iso) do usuário.',
+    ];
+  }
+
+  analyzeCodeFile(content: string, path: string): { lines: string[]; optimized: string } {
+    return analyzeCode(content, kindFromPath(path));
   }
 
   /* API + MCP pela URL real do site (nunca localhost fixo) */

@@ -103,6 +103,17 @@ export async function clearActivities() {
   await db.clear('activities');
 }
 
+export async function pruneActivities(keep = 20): Promise<number> {
+  const db = await getDB();
+  const all = await db.getAllFromIndex('activities', 'by-createdAt');
+  if (all.length <= keep) return 0;
+  const remove = all.slice(0, all.length - keep);
+  const tx = db.transaction('activities', 'readwrite');
+  for (const a of remove) await tx.store.delete(a.id);
+  await tx.done;
+  return remove.length;
+}
+
 export async function kvGet<T>(key: string): Promise<T | undefined> {
   const db = await getDB();
   const row = await db.get('kv', key);
