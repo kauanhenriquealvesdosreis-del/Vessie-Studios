@@ -147,7 +147,7 @@ export function Sidebar(props: { page: AppPage; onNavigate: (p: AppPage) => void
   return (
     <aside className="lm-sidebar">
       <div className="lm-sb-top">
-        <img src="/icons/vessie.svg" alt="" width={22} height={22} style={{ borderRadius: 6, marginRight: 2 }} />
+        <img src={`${import.meta.env.BASE_URL}icons/vessie.svg`} alt="" width={22} height={22} style={{ borderRadius: 6, marginRight: 2 }} />
         <button className="lm-icon-btn" onClick={props.onToggleCollapse} aria-label="Recolher/expandir menu" title="Menu">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9.5 4v16"/></svg>
         </button>

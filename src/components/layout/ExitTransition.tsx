@@ -15,7 +15,7 @@ export function ExitTransition(props: { onDone: () => void }) {
     <div className="bp-overlay" aria-hidden="true">
       <div className="bp-glow" />
       <div className="bp-logo-wrap">
-        <img className="bp-logo" src="/icons/vessie.svg" alt="" width={124} height={124} />
+        <img className="bp-logo" src={`${import.meta.env.BASE_URL}icons/vessie.svg`} alt="" width={124} height={124} />
         <div className="bp-word">VESSIE</div>
         <div className="bp-line"><span /></div>
       </div>

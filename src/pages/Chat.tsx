@@ -241,7 +241,7 @@ export function ChatPage(props: { onRequestLoadModel: () => void }) {
           {error && <div className="lm-banner err">{error}{!loaded && <> <button className="lm-btn sm primary" style={{ marginLeft: 8 }} onClick={props.onRequestLoadModel}>Carregar modelo</button></>}</div>}
           {(!conv || conv.messages.length === 0) && !pendingText && (
             <div className="lm-chat-empty">
-              <img src="/icons/vessie.svg" alt="" width={72} height={72} style={{ borderRadius: 18 }} />
+              <img src={`${import.meta.env.BASE_URL}icons/vessie.svg`} alt="" width={72} height={72} style={{ borderRadius: 18 }} />
               <p>Envie uma mensagem para o modelo carregado. Use + para anexar arquivo, imagem ou modelo, e a chave para integrações.</p>
               <div className="lm-row" style={{ justifyContent: 'center' }}>
                 <button className="lm-btn primary" onClick={props.onRequestLoadModel}>Carregar modelo</button>
