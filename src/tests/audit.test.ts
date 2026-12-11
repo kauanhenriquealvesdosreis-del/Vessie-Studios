@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Sha256, sha256Hex } from '../downloads/sha256';
 import { compactHistory } from '../chat/ChatManager';
+import { chunkText, searchChunks } from '../chat/contextMemory';
 import { parseVlPackage } from '../engines/loader/VlPackage';
 import type { ChatMessage } from '../types';
 
@@ -15,6 +16,14 @@ describe('SHA-256 incremental (downloads)', () => {
     const h = new Sha256();
     for (let i = 0; i < data.length; i += 37) h.update(data.subarray(i, i + 37));
     expect(h.hex()).toBe(sha256Hex(data));
+  });
+
+  it('reset() reinicia o hash (retomada do zero após Range inválido)', () => {
+    const h = new Sha256();
+    h.update(new TextEncoder().encode('prefixo antigo que sera descartado'));
+    h.reset();
+    h.update(new TextEncoder().encode('abc'));
+    expect(h.hex()).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   });
 });
 
@@ -31,6 +40,17 @@ describe('compactHistory', () => {
     expect(out.length).toBeLessThan(long.length);
     const total = out.reduce((s, m) => s + m.content.length, 0);
     expect(total).toBeLessThanOrEqual(5000 + 2000);
+  });
+});
+
+describe('RAG por chunks (lexical, não vetorial)', () => {
+  it('divide com overlap e recupera com fonte', () => {
+    const chunks = chunkText('a'.repeat(1700), 800, 150);
+    expect(chunks.length).toBeGreaterThanOrEqual(3);
+    expect(chunks[1].start).toBeGreaterThan(chunks[0].start);
+    const hits = searchChunks('motor frio', [{ source: 'doc.txt', text: 'o motor nao liga quando esta frio demais para funcionar' }]);
+    expect(hits[0]?.source).toBe('doc.txt');
+    expect(hits[0]?.score).toBeGreaterThan(0);
   });
 });
 

@@ -12,6 +12,7 @@ import { ExitTransition } from './components/layout/ExitTransition';
 import { getMcpUrl, handleMcpCall } from './engines/api/McpBridge';
 import { installConsoleBridge } from './engines/cli/ConsoleBridge';
 import { DevConsole } from './components/console/DevConsole';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { engineManager } from './engines/core/EngineManager';
 import { downloadManager } from './downloads/DownloadManager';
 import { modelManager } from './models/ModelManager';
@@ -156,7 +157,7 @@ function AppInner() {
           onOpenSearch={() => app.setPage('model-search')}
           onOpenSettings={() => setSettingsOpen(true)}
         />
-        <main className="lm-content">{page}</main>
+        <main className="lm-content"><ErrorBoundary label={app.page}>{page}</ErrorBoundary></main>
       </div>
       <DevConsole open={devConsoleOpen} onClose={() => setDevConsoleOpen(false)} navigate={p => app.setPage(p)} />
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}

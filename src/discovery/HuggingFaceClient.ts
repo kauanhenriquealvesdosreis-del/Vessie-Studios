@@ -1,4 +1,5 @@
-﻿import type { HFModel, CatalogModel, CatalogFile, ModelFormat, CompatibilityReport } from '../types';
+import type { HFModel, CatalogModel, CatalogFile, ModelFormat, CompatibilityReport } from '../types';
+import { prebuiltAppConfig } from '@mlc-ai/web-llm';
 
 const HF_API = 'https://huggingface.co/api/models';
 
@@ -47,13 +48,19 @@ export function analyzeCompatibility(model: { tags?: string[]; pipeline_tag?: st
   const reasons: string[] = [];
   let recommendedEngine: string | undefined;
 
-  const isMLC = tags.includes('mlc-llm') || tags.includes('webllm') || formats.has('mlc') || model.library_name === 'mlc-llm';
+  const mlcTagged = tags.includes('mlc-llm') || tags.includes('webllm') || formats.has('mlc') || model.library_name === 'mlc-llm';
+  const repoName = ((model as any).id || (model as any).modelId || '').split('/').pop()?.toLowerCase() || '';
+  const inWebLlmList = prebuiltAppConfig.model_list.some(m => m.model_id.toLowerCase() === repoName || m.model_id.toLowerCase() === ((model as any).id || '').toLowerCase());
+  const isMLC = mlcTagged && inWebLlmList;
   const hasGGUF = formats.has('gguf');
   const hasOnnx = formats.has('onnx');
   const hasSafetensors = formats.has('safetensors');
   const pipeline = (model.pipeline_tag || '').toLowerCase();
 
   // WebLLM: works with prebuilt MLC models (in webllm model list) or MLC-format. In practice browser webllm needs MLC-compiled models.
+  if (mlcTagged && !inWebLlmList) {
+    reasons.push('Marcado como MLC, mas este modelo não está na lista de pré-compilados do WebLLM — não tratamos como executável automaticamente.');
+  }
   if (isMLC) {
     supportedEngines.push('webllm');
     recommendedEngine = 'webllm';
@@ -126,7 +133,7 @@ export function mapHFModel(raw: HFModel, webgpuAvailable: boolean): CatalogModel
   const tags = raw.tags || [];
   const pipelineTag = raw.pipeline_tag || raw.cardData?.pipeline_tag || tags.find(t => ['text-generation','feature-extraction','automatic-speech-recognition','image-classification','image-to-text'].includes(t)) || 'other';
 
-  const compat = analyzeCompatibility({ tags, pipeline_tag: pipelineTag, files, library_name: raw.library_name }, webgpuAvailable);
+  const compat = analyzeCompatibility({ tags, pipeline_tag: pipelineTag, files, library_name: raw.library_name, id: raw.id } as any, webgpuAvailable);
 
   return {
     id: raw.id,

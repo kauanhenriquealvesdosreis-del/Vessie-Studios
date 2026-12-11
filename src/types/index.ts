@@ -1,4 +1,4 @@
-﻿export type ModelFormat = 'gguf' | 'onnx' | 'safetensors' | 'mlc' | 'unknown';
+export type ModelFormat = 'gguf' | 'onnx' | 'safetensors' | 'mlc' | 'unknown';
 export type ModelTask = 'text-generation' | 'embeddings' | 'vision' | 'audio' | 'multimodal' | 'other';
 
 export interface HFModelFile {
@@ -56,6 +56,7 @@ export interface CompatibilityReport {
   supportedEngines: string[];
   recommendedEngine?: string;
   estimatedMemoryGB?: number;
+  storageNeededGB?: number;
 }
 
 export type DownloadStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled' | 'verifying';

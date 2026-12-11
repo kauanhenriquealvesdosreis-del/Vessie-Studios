@@ -95,7 +95,7 @@ export function displayModelName(loadedId: string | undefined): string {
 /* ---------- Status do Model Server (Running / stopped), alternável pelo usuário ---------- */
 const RUNNING_KEY = 'vessie-server-running';
 export function getServerRunning(): boolean {
-  try { return localStorage.getItem(RUNNING_KEY) !== '0'; } catch { return true; }
+  try { return localStorage.getItem(RUNNING_KEY) === '1'; } catch { return false; }
 }
 export function setServerRunning(running: boolean) {
   try { localStorage.setItem(RUNNING_KEY, running ? '1' : '0'); } catch { /* ignore */ }

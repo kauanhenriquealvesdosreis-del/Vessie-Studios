@@ -77,8 +77,8 @@ class CliEngineImpl {
     return { ms: performance.now() - t0, checksum: acc };
   }
 
-  runCSharp(code: string, guiState?: GuiState): { logs: string[]; widgets: GuiWidget[]; vars: Record<string, number> } {
-    return runCSharp(code, guiState);
+  runCSharp(code: string, guiState?: GuiState, signal?: AbortSignal): { logs: string[]; widgets: GuiWidget[]; vars: Record<string, number> } {
+    return runCSharp(code, guiState, signal);
   }
 
   deployStatus(): string[] {
@@ -226,6 +226,32 @@ class CliEngineImpl {
 
   analyzeCodeFile(content: string, path: string): { lines: string[]; optimized: string } {
     return analyzeCode(content, kindFromPath(path));
+  }
+
+  /**
+   * Liga/desliga a flag de sessão do Model Server com sondagem real do provedor:
+   * ligar só vira Running se o provedor responder; desligar sempre encerra a flag.
+   * (O app não sobe nenhum servidor HTTP próprio.)
+   */
+  async serverSetRunning(on: boolean): Promise<string[]> {
+    const { getLocalProviderPrefs, providerDef, setServerRunning } = await import('../providers/localProviders');
+    if (!on) { setServerRunning(false); return ['Status: stopped']; }
+    const prefs = getLocalProviderPrefs();
+    const base = (prefs.urls[prefs.provider] || providerDef(prefs.provider).defaultBaseUrl).replace(/\/$/, '');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const res = await fetch(`${base}/models`, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      setServerRunning(true);
+      return [`Status: Running — ${providerDef(prefs.provider).name} respondeu em ${base} (HTTP ${res.status})`];
+    } catch (e: any) {
+      setServerRunning(false);
+      const why = e?.name === 'AbortError' ? 'timeout (6s)' : (e?.message || String(e));
+      return [`Status: stopped — ${providerDef(prefs.provider).name} não respondeu em ${base} (${why}). Inicie o provedor, confira porta/CORS. Nenhum servidor foi iniciado pelo app.`];
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /* API + MCP pela URL real do site (nunca localhost fixo) */

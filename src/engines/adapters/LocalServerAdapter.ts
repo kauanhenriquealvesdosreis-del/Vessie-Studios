@@ -39,13 +39,28 @@ export class LocalServerAdapter implements InferenceEngine {
     const probeTimer = setTimeout(() => probe.abort(), 8000);
     try {
       const res = await fetch(`${baseUrl}/models`, { method: 'GET', signal: probe.signal });
-      if (res.ok) {
-        this.progress = { text: `Servidor local conectado. Modelo alvo: ${model}`, progress: 1 };
-      } else {
-        // Some servers may not expose /models; still allow
-        this.progress = { text: `Servidor respondeu (${res.status}). Modelo alvo: ${model}`, progress: 1 };
+      if (res.status === 401 || res.status === 403) throw new Error(`HTTP ${res.status}: provedor recusou acesso (autenticação/permissão).`);
+      if (res.status === 404) throw new Error(`HTTP 404: endpoint /models não encontrado em ${baseUrl} — confirme que é um provedor OpenAI-compatible (Ollama/LM Studio).`);
+      if (res.status === 429) throw new Error('HTTP 429: provedor limitando requisições — aguarde e tente de novo.');
+      if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText} ao listar modelos do provedor.`);
+      // Se a API lista modelos, o solicitado PRECISA estar nela para ser dado como carregado.
+      let available: string[] = [];
+      try {
+        const data: any = await res.clone().json();
+        if (Array.isArray(data?.data)) available = data.data.map((m: any) => String(m?.id || m?.name || '')).filter(Boolean);
+        if (Array.isArray(data?.models)) available = data.models.map((m: any) => String(m?.name || m?.model || m?.id || '')).filter(Boolean);
+      } catch { /* corpo não-JSON: segue só com a validação HTTP */ }
+      if (available.length && !available.includes(model)) {
+        throw new Error(`Modelo "${model}" não está no provedor ${providerDef(provider).name}. Disponíveis: ${available.slice(0, 12).join(', ')}${available.length > 12 ? ` (+${available.length - 12})` : ''}.`);
       }
+      this.progress = { text: `Servidor local conectado. Modelo confirmado: ${model}`, progress: 1 };
     } catch (e: any) {
+      if (e?.message?.startsWith('HTTP ') || e?.message?.startsWith('Modelo ')) {
+        this.lastError = e.message;
+        this.progress = { text: this.lastError, progress: 0 };
+        options?.onProgress?.(this.progress);
+        throw e;
+      }
       // Connection failed - still set as "loaded" target? No, be honest.
       // But user may need CORS enabled; provide clear error.
       const msg = e?.message || String(e);
@@ -109,24 +124,34 @@ export class LocalServerAdapter implements InferenceEngine {
         const decoder = new TextDecoder();
         let buffer = '';
         let out = '';
+        let eventType = '';
+        const processLine = (line: string) => {
+          const trimmed = line.trim();
+          if (trimmed.startsWith('event:')) { eventType = trimmed.slice(6).trim(); return; }
+          if (!trimmed.startsWith('data:')) return;
+          const data = trimmed.slice(5).trim();
+          const ev = eventType; eventType = '';
+          if (!data) return;
+          if (data === '[DONE]') return;
+          let json: any;
+          try { json = JSON.parse(data); }
+          catch { throw new Error(`SSE inválido (JSON malformado): ${data.slice(0, 120)}`); }
+          if (ev === 'error' || json?.error) {
+            throw new Error(`Erro do servidor (SSE): ${json?.error?.message || json?.error || data.slice(0, 200)}`);
+          }
+          const delta = json?.choices?.[0]?.delta?.content || json?.choices?.[0]?.message?.content || '';
+          if (delta) { out += delta; onToken?.(delta); }
+        };
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split(/\r?\n/);
           buffer = lines.pop() || '';
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const data = trimmed.slice(5).trim();
-            if (!data || data === '[DONE]') continue;
-            try {
-              const json = JSON.parse(data);
-              const delta = json?.choices?.[0]?.delta?.content || json?.choices?.[0]?.message?.content || '';
-              if (delta) { out += delta; onToken?.(delta); }
-            } catch { /* ignore partial JSON */ }
-          }
+          for (const line of lines) processLine(line);
         }
+        buffer += decoder.decode();
+        if (buffer.trim()) processLine(buffer); // flush do que restou sem newline final
         return out;
       } else {
         const json: any = await res.json();

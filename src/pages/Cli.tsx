@@ -4,7 +4,7 @@ import { engineManager } from '../engines/core/EngineManager';
 import { execCommand, type CliContext, type McpServer } from '../engines/cli/commandRunner';
 import { listDir, loadFs, readFile, saveFs, writeFile, type FsRecord } from '../engines/cli/virtualFs';
 import { pcEmulator } from '../engines/emulator/V86Engine';
-import { runInSandboxFrame } from '../engines/cli/SandboxFrame';
+import { runNodeSandbox, runSandboxJs } from '../engines/cli/SandboxWorker';
 import { buildSuggestions } from '../engines/cli/suggest';
 import { getAudioInfo, getWebGLInfo, getWebGPUInfo, instantiateWasmAdd } from '../engines/cli/systemInfo';
 import { getServerRunning, setServerRunning } from '../engines/providers/localProviders';
@@ -34,6 +34,7 @@ export function CliPage(props: { onExitRequest?: () => void; onOpenDevConsole?: 
   const [sel, setSel] = useState(-1);
   const [busyCmd, setBusyCmd] = useState(false);
   const busyRef = useRef(false);
+  const runAbortRef = useRef<AbortController | null>(null);
   const ctxRef = useRef<CliContext | null>(null);
   const [caps, setCaps] = useState<{ wasm: boolean; webgl: boolean; webgpu: boolean | null; audio: boolean }>({ wasm: false, webgl: false, webgpu: null, audio: false });
   const [guiWidgets, setGuiWidgets] = useState<GuiWidget[]>([]);
@@ -89,32 +90,18 @@ export function CliPage(props: { onExitRequest?: () => void; onOpenDevConsole?: 
 
   // shutdown vindo do DevConsole/bridge (console): executa o encerramento completo aqui.
   useEffect(() => {
-    const handler = () => { void shutdownDesktop(false); };
+    const handler = () => { void shutdownDesktop(); };
     window.addEventListener('vessie-shutdown-request', handler);
     return () => window.removeEventListener('vessie-shutdown-request', handler);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function runNode(code: string, files: Record<string, string>, nodeArgs: string[]): Promise<{ logs: string[]; files: Record<string, string> }> {
-    return new Promise(resolve => {
-      const worker = new Worker(new URL('../workers/sandbox.worker.ts', import.meta.url), { type: 'module' });
-      const timer = setTimeout(() => { worker.terminate(); resolve({ logs: ['(node sandbox: tempo esgotado — 5s)'], files }); }, 5000);
-      worker.onmessage = e => {
-        clearTimeout(timer);
-        worker.terminate();
-        resolve({
-          logs: Array.isArray(e.data?.logs) ? e.data.logs : ['(sem saída)'],
-          files: (e.data?.files && typeof e.data.files === 'object') ? e.data.files : files,
-        });
-      };
-      worker.onerror = e => { clearTimeout(timer); worker.terminate(); resolve({ logs: [`Erro no sandbox Node: ${e.message}`], files }); };
-      worker.postMessage({ type: 'run-node', code, files, args: nodeArgs });
-    });
+    return runNodeSandbox(code, files, nodeArgs, { signal: runAbortRef.current?.signal });
   }
 
-  // JS não confiável: iframe sandboxado (origem opaca). Node-compat continua no Worker (ver runNode).
   function runSandbox(code: string): Promise<string[]> {
-    return runInSandboxFrame(code);
+    return runSandboxJs(code, { signal: runAbortRef.current?.signal });
   }
 
   function runCSharpLocal(code: string) {
@@ -123,10 +110,11 @@ export function CliPage(props: { onExitRequest?: () => void; onOpenDevConsole?: 
     return r;
   }
 
-  async function shutdownDesktop(restart = false) {
+  async function shutdownDesktop() {
     if (shuttingRef.current) return;
     shuttingRef.current = true;
     setShuttingDown(true);
+    try { runAbortRef.current?.abort(); } catch { /* ignore */ }
     setGuiWidgets([]);
     setHtmlPreview(null);
     setProgress(null);
@@ -155,8 +143,14 @@ export function CliPage(props: { onExitRequest?: () => void; onOpenDevConsole?: 
   const ctx: CliContext = {
     getCwd: () => cwdRef.current,
     setCwd: p => { cwdRef.current = p; setCwdState(p); },
+    get signal() { return runAbortRef.current?.signal; },
     getFs: () => fsRef.current,
-    setFs: fs => { fsRef.current = fs; saveFs(fs); setFsVersion(v => v + 1); },
+    setFs: fs => {
+      fsRef.current = fs;
+      const ok = saveFs(fs);
+      setFsVersion(v => v + 1);
+      if (!ok) setLines(prev => [...prev, { kind: 'err' as const, text: 'Falha ao persistir o FS virtual (quota do localStorage?) — alteração só em memória.' }].slice(-1000));
+    },
     navigate: p => { if (p === 'chat') exitCli(); else app.setPage(p); },
     ai: async prompt => {
       const engine = engineManager.getActive();
@@ -176,7 +170,7 @@ export function CliPage(props: { onExitRequest?: () => void; onOpenDevConsole?: 
     onProgress: (pct, label) => setProgress({ pct, label }),
     showHtmlPreview: (html, title) => setHtmlPreview({ html, title }),
     onTitle: t => { document.title = `${t} — Vessie AI Studio`; },
-    shutdownDesktop: () => { void shutdownDesktop(false); },
+    shutdownDesktop: () => { void shutdownDesktop(); },
     openDevConsole: () => props.onOpenDevConsole?.(),
     startPcEmulator: async () => {
       setPcOpen(true);
@@ -222,21 +216,22 @@ export function CliPage(props: { onExitRequest?: () => void; onOpenDevConsole?: 
         busyRef.current = false;
         setBusyCmd(false);
       } else {
-        setLines(prev => [...prev, { kind: 'sys', text: `⏳ ocupado: "${cmd}" ignorado (1 comando por vez) — digite shutdown p/ forçar o encerramento.` }]);
+        setLines(prev => [...prev, { kind: 'sys' as const, text: `⏳ ocupado: "${cmd}" ignorado (1 comando por vez) — digite shutdown p/ forçar o encerramento.` }]);
         return;
       }
     }
     busyRef.current = true;
     setBusyCmd(true);
+    runAbortRef.current = new AbortController();
     try {
       setHistory(h => [...h, cmd].slice(-100));
       setHistIdx(-1);
-      setLines(prev => [...prev, { kind: 'in', text: `vessie@web:${cwdRef.current}$ ${cmd}` }]);
+      setLines(prev => [...prev, { kind: 'in' as const, text: `vessie@web:${cwdRef.current}$ ${cmd}` }].slice(-1000));
       const activeCtx = ctxRef.current;
       if (!activeCtx) return;
       const result = await execCommand(cmd, activeCtx, [...history, cmd]);
       if (result.clear) { setLines([]); return; }
-      if (result.lines.length) setLines(prev => [...prev, ...result.lines.map((text): Line => ({ kind: 'out', text }))]);
+      if (result.lines.length) setLines(prev => [...prev, ...result.lines.map((l): Line => ({ kind: l.kind, text: l.text }))].slice(-1000));
     } finally {
       busyRef.current = false;
       setBusyCmd(false);
@@ -317,7 +312,7 @@ export function CliPage(props: { onExitRequest?: () => void; onOpenDevConsole?: 
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     const a = document.createElement('a');
     a.href = url; a.download = 'vessie-terminal.log'; a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
   const suggestions = useMemo(
@@ -393,7 +388,7 @@ export function CliPage(props: { onExitRequest?: () => void; onOpenDevConsole?: 
           <button className="lm-btn sm ghost" onClick={downloadLog}>Baixar log</button>
           <button className="lm-btn sm primary" onClick={e => { e.stopPropagation(); exitCli(); }} title="Sair para o Chat (comando: exit)">✕ exit</button>
         </div>
-        <div className="lm-term-body" ref={scrollRef}>
+        <div className="lm-term-body" ref={scrollRef} role="log" aria-live="polite" aria-label="Saída do terminal">
           {lines.map((l, i) => (
             <div key={i} className={`lm-term-line ${l.kind}`}>{l.text || ' '}</div>
           ))}

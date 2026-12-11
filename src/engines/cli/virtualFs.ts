@@ -35,8 +35,9 @@ export function loadFs(): FsRecord {
   return seedFs();
 }
 
-export function saveFs(fs: FsRecord) {
-  try { localStorage.setItem(KEY, JSON.stringify(fs)); } catch { /* ignore */ }
+export function saveFs(fs: FsRecord): boolean {
+  try { localStorage.setItem(KEY, JSON.stringify(fs)); return true; }
+  catch { return false; } // quota/corrompido: chamador deve avisar, não fingir persistido
 }
 
 export function normalizePath(cwd: string, input: string): string {
@@ -81,11 +82,16 @@ export function readFile(fs: FsRecord, path: string): string | undefined {
 }
 
 export function writeFile(fs: FsRecord, path: string, content: string): FsRecord {
+  if (fs[`${path}/`] !== undefined) throw new Error(`write: é diretório: ${path}`);
   return { ...fs, [path]: content };
 }
 
 export function removePath(fs: FsRecord, path: string): FsRecord {
+  if (path === '/' || path === '') throw new Error('rm: recusado remover a raiz do VFS');
   const prefix = `${path}/`;
+  if (fs[path] === undefined && fs[prefix] === undefined && !Object.keys(fs).some(k => k.startsWith(prefix))) {
+    throw new Error(`rm: não existe: ${path}`);
+  }
   const next: FsRecord = {};
   for (const [k, v] of Object.entries(fs)) {
     if (k === path || k.startsWith(prefix)) continue;
@@ -95,6 +101,8 @@ export function removePath(fs: FsRecord, path: string): FsRecord {
 }
 
 export function mkdir(fs: FsRecord, path: string): FsRecord {
+  if (readFile(fs, path) !== undefined) throw new Error(`mkdir: arquivo existente: ${path}`);
+  if (fs[`${path}/`] !== undefined || isDir(fs, path)) throw new Error(`mkdir: diretório já existe: ${path}`);
   return { ...fs, [`${path}/`]: '' };
 }
 

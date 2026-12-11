@@ -14,6 +14,7 @@ export interface LoaderCallbacks {
   onTitle?: (title: string) => void;
   /** Sincroniza a pasta escolhida para um destino (ex.: workspace git) — uso obrigatório de pastas. */
   onFolderFiles?: (name: string, files: VlFile[]) => Promise<string[]>;
+  signal?: AbortSignal;
 }
 
 export function progressBar(pct: number, width = 26): string {
@@ -33,17 +34,34 @@ function countKinds(files: VlFile[]): Record<VlKind, number> {
   return counts;
 }
 
-/** Expande pacotes .VL aninhados até arquivos finais. */
+/** Expande pacotes .VL aninhados recursivamente (profundidade ≤3, sem ciclos, tetos de arquivos/tamanho). */
 export function expandVlFiles(files: VlFile[]): { files: VlFile[]; notes: string[] } {
   const notes: string[] = [];
   const out: VlFile[] = [];
-  for (const f of files) {
-    if (kindOfPath(f.path) === 'vl') {
-      const parsed = parseVlPackage(f.content);
-      notes.push(...parsed.errors.map(e => `[VL] ${f.path}: ${e}`));
-      out.push(...parsed.files);
-    } else out.push(f);
-  }
+  const seenContents = new Set<string>();
+  let totalChars = 0;
+  const MAX_FILES = 500;
+  const MAX_TOTAL_CHARS = 20 * 1024 * 1024;
+
+  const visit = (list: VlFile[], depth: number) => {
+    for (const f of list) {
+      if (out.length >= MAX_FILES) { notes.push('[VL] limite de 500 arquivos atingido; restante ignorado.'); return; }
+      if (kindOfPath(f.path) === 'vl') {
+        if (depth >= 3) { notes.push(`[VL] ${f.path}: profundidade máxima (3) — pacote aninhado não expandido.`); continue; }
+        const fingerprint = `${f.content.length}:${f.content.slice(0, 64)}`;
+        if (seenContents.has(fingerprint)) { notes.push(`[VL] ${f.path}: ciclo de pacote detectado — expansão interrompida.`); continue; }
+        seenContents.add(fingerprint);
+        const parsed = parseVlPackage(f.content);
+        notes.push(...parsed.errors.map(e => `[VL] ${f.path}: ${e}`));
+        visit(parsed.files, depth + 1);
+      } else {
+        totalChars += f.content.length;
+        if (totalChars > MAX_TOTAL_CHARS) { notes.push(`[VL] ${f.path}: limite total de ~20MB do pacote excedido — ignorado.`); continue; }
+        out.push(f);
+      }
+    }
+  };
+  visit(files, 0);
   return { files: out, notes };
 }
 
@@ -59,6 +77,7 @@ export async function processLoadedFiles(rawFiles: VlFile[], cb: LoaderCallbacks
   let html: LoadedSummary['html'];
 
   for (const f of files) {
+    if (cb.signal?.aborted) { lines.push('[loader] cancelado (shutdown)'); break; }
     const kind = kindOfPath(f.path);
     cb.onProgress?.(Math.round((done / total) * 100), `processando ${f.path}`);
     try {

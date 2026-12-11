@@ -76,7 +76,7 @@ describe('pc start (emulador no CLI)', () => {
     const { execCommand } = await import('../engines/cli/commandRunner');
     const r = await execCommand('pc start', ctx, []);
     expect(started).toBe(true);
-    expect(r.lines.join('\n')).toContain('pc: ligado');
+    expect(r.lines.map(l => l.text).join('\n')).toContain('pc: ligado');
   });
 
   it('Prompt Master cita MCP do site e ferramentas', () => {

@@ -1,4 +1,4 @@
-﻿/// <reference lib="webworker" />
+/// <reference lib="webworker" />
 // Download worker: stream p/ OPFS com Range validado, sha256 incremental e pause/cancel distintos.
 
 import { Sha256 } from '../downloads/sha256';
@@ -138,6 +138,7 @@ self.onmessage = async (e: MessageEvent<Msg>) => {
         if (sync) { sync.truncate(0); sync.flush(); }
         else if (writable) { await writable.close(); writable = await fileHandle.createWritable({ keepExistingData: false }); }
         offset = 0;
+        hasher?.reset();
         totalBytes = contentLength ? parseInt(contentLength, 10) : (msg.expectedSize || 0);
       } else {
         totalBytes = m && m[3] !== '*' ? parseInt(m[3], 10) : (contentLength ? offset + parseInt(contentLength, 10) : (msg.expectedSize || 0));
@@ -148,12 +149,7 @@ self.onmessage = async (e: MessageEvent<Msg>) => {
         offset = 0;
         if (sync) { sync.truncate(0); sync.flush(); }
         else if (writable) { await writable.close(); writable = await fileHandle.createWritable({ keepExistingData: false }); }
-        if (hasher) {
-          // descarta o prefixo semeado: reinicia o hash
-          (hasher as any).state = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-          (hasher as any).bufferLen = 0;
-          (hasher as any).totalLen = 0;
-        }
+        if (hasher) hasher.reset(); // descarta o prefixo semeado: reinicia o hash do zero
       }
       totalBytes = contentLength ? parseInt(contentLength, 10) : (msg.expectedSize || 0);
     }

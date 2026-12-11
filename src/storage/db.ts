@@ -1,9 +1,9 @@
-﻿import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { InstalledModel, DownloadTask, Conversation, AppSettings, ActivityEvent } from '../types';
 
 interface VessieDB extends DBSchema {
   models: { key: string; value: InstalledModel; indexes: { 'by-installedAt': number } };
-  downloads: { key: string; value: DownloadTask; indexes: { 'by-status': string; 'by-modelId': string } };
+  downloads: { key: string; value: DownloadTask; indexes: { 'by-status': string; 'by-modelId': string; 'by-createdAt': number } };
   conversations: { key: string; value: Conversation; indexes: { 'by-updatedAt': number } };
   settings: { key: string; value: AppSettings };
   activities: { key: string; value: ActivityEvent; indexes: { 'by-createdAt': number } };
@@ -14,13 +14,22 @@ let dbPromise: Promise<IDBPDatabase<VessieDB>> | null = null;
 
 export function getDB() {
   if (!dbPromise) {
-    dbPromise = openDB<VessieDB>('vessie-ai-studio', 1, {
-      upgrade(db) {
+    dbPromise = openDB<VessieDB>('vessie-ai-studio', 2, {
+      upgrade(db, oldVersion) {
+        if (oldVersion < 2) {
+          // v2: índice de downloads por criação (migração aditiva, sem apagar dados)
+          try {
+            const downloadsStore = db.transaction('downloads', 'versionchange')?.objectStore?.('downloads');
+            if (downloadsStore && !downloadsStore.indexNames.contains('by-createdAt')) downloadsStore.createIndex?.('by-createdAt', 'createdAt');
+          } catch { /* store ainda será criado logo abaixo na v1 */ }
+        }
+        if (oldVersion >= 1) return;
         const models = db.createObjectStore('models', { keyPath: 'id' });
         models.createIndex('by-installedAt', 'installedAt');
         const downloads = db.createObjectStore('downloads', { keyPath: 'id' });
         downloads.createIndex('by-status', 'status');
         downloads.createIndex('by-modelId', 'modelId');
+        downloads.createIndex('by-createdAt', 'createdAt');
         const conv = db.createObjectStore('conversations', { keyPath: 'id' });
         conv.createIndex('by-updatedAt', 'updatedAt');
         db.createObjectStore('settings', { keyPath: 'key' } as any);

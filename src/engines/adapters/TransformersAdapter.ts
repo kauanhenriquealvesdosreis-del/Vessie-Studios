@@ -158,7 +158,7 @@ export class TransformersAdapter implements InferenceEngine {
   capabilities(): EngineCapabilities {
     return {
       formats: ['onnx', 'safetensors'],
-      tasks: ['text-generation', 'embeddings', 'audio', 'vision', 'multimodal'],
+      tasks: ['text-generation'],
       streaming: true,
       requiresWebGPU: false,
       supportsWorker: true,
@@ -166,7 +166,7 @@ export class TransformersAdapter implements InferenceEngine {
         'Usa Transformers.js no navegador (WASM/WebGPU quando disponível).',
         'Melhor para modelos ONNX pequenos/médios.',
         'Modelos grandes podem falhar por memória do navegador.',
-        'Este adapter foi configurado para text-generation; outras tarefas exigem extensão do adapter.',
+        'Somente text-generation está implementado neste adapter (abort via InterruptableStoppingCriteria). Outras pipelines não são anunciadas.',
       ],
     };
   }

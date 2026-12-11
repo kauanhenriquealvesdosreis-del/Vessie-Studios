@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { searchModels, getModelDetails, listRepoFiles } from '../discovery/HuggingFaceClient';
 import type { CatalogModel, CatalogFile } from '../types';
@@ -15,6 +15,8 @@ export function Discover() {
   const [selected, setSelected] = useState<CatalogModel | null>(null);
   const [files, setFiles] = useState<CatalogFile[]>([]);
   const [runnableFirst, setRunnableFirst] = useState(true);
+  const searchSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
 
   /* Rodáveis primeiro: compatibilidade define a ordem; downloads desempata. */
   const rank = (m: CatalogModel) => m.compatibility.status === 'compatible' ? 0 : m.compatibility.status === 'limited' ? 1 : m.compatibility.supportedEngines.length ? 2 : 3;
@@ -22,23 +24,30 @@ export function Discover() {
   const statusLabel = (m: CatalogModel) => m.compatibility.status === 'compatible' ? 'rodável aqui' : m.compatibility.status === 'limited' ? 'limitado' : m.compatibility.supportedEngines.length ? 'verificar' : 'não executável aqui';
 
   async function selectModel(m: CatalogModel) {
+    const mySeq = ++detailSeqRef.current;
     setSelected(m); app.setSelectedCatalogModel(m);
     try {
       const details = await getModelDetails(m.id, app.hardware?.webgpu.available ?? false);
+      if (detailSeqRef.current !== mySeq) return;
       setSelected(details);
-      try { setFiles(await listRepoFiles(m.id)); } catch { setFiles(details.files); }
-    } catch { setFiles(m.files); }
+      try {
+        const files = await listRepoFiles(m.id);
+        if (detailSeqRef.current === mySeq) setFiles(files);
+      } catch { if (detailSeqRef.current === mySeq) setFiles(details.files); }
+    } catch { if (detailSeqRef.current === mySeq) setFiles(m.files); }
   }
 
   async function runSearch() {
+    const mySeq = ++searchSeqRef.current;
     setLoading(true); setError(null);
     try {
       const r = await searchModels({ query: query.trim() || undefined, sort: 'downloads', limit: 24 }, app.hardware?.webgpu.available ?? false);
+      if (searchSeqRef.current !== mySeq) return;
       setResults(r);
       const first = [...r].sort((a, b) => rank(a) - rank(b) || (b.downloads || 0) - (a.downloads || 0))[0];
       if (first) void selectModel(first); else { setSelected(null); setFiles([]); }
-    } catch (e: any) { setError(e?.message || String(e)); }
-    finally { setLoading(false); }
+    } catch (e: any) { if (searchSeqRef.current === mySeq) setError(e?.message || String(e)); }
+    finally { if (searchSeqRef.current === mySeq) setLoading(false); }
   }
 
   useEffect(() => { void runSearch(); }, []); // eslint-disable-line

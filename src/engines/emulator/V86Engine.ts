@@ -39,7 +39,7 @@ export async function checkEmulatorAssets(): Promise<string[]> {
   const lines: string[] = [];
   for (const [label, url] of [['libv86.mjs', V86_LIB_URL], ['seabios.bin', SEABIOS_URL], ['vgabios.bin', VGABIOS_URL]] as const) {
     try {
-      const res = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-1023' } });
+      const res = await fetch(url, { method: 'HEAD' });
       lines.push(`${label}: HTTP ${res.status} (ok: ${res.ok || res.status === 206})`);
     } catch (e: any) {
       lines.push(`${label}: FALHOU — ${e?.message || String(e)}`);
@@ -75,6 +75,7 @@ export class PcEmulator {
 
   async start(opts: PcStartOptions): Promise<void> {
     if (this.emu) throw new Error('O emulador já está ligado. Desligue antes de ligar de novo.');
+    try {
     this.setStatus('loading-runtime');
     opts.onProgress?.(10, 'carregando runtime v86 (WASM) da CDN…');
     const V86 = await loadV86Runtime();
@@ -98,6 +99,13 @@ export class PcEmulator {
     });
     this.setStatus('running');
     opts.onProgress?.(100, 'PC ligado');
+    } catch (e: any) {
+      try { this.emu?.stop?.(); } catch { /* ignore */ }
+      try { this.emu?.destroy?.(); } catch { /* ignore */ }
+      this.emu = null;
+      this.setStatus('error');
+      throw e;
+    }
   }
 
   stop(): void {

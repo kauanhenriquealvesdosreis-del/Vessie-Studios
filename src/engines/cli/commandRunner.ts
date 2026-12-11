@@ -31,6 +31,7 @@ export interface CliContext {
   pickBinaryFolder(): Promise<{ name: string; files: Array<{ path: string; buffer: ArrayBuffer }> } | null>;
   writeVirtualFile(path: string, content: string): void;
   openDevConsole?(): void;
+  signal?: AbortSignal;
   runNode(code: string, files: Record<string, string>, args: string[]): Promise<{ logs: string[]; files: Record<string, string> }>;
   pickBinaryFile(): Promise<{ name: string; buffer: ArrayBuffer } | null>;
   setLastBinary(b: { name: string; buffer: ArrayBuffer }): void;
@@ -46,7 +47,9 @@ export interface CliContext {
   engineStatus(): string;
 }
 
-export interface CliResult { lines: string[]; clear?: boolean }
+export type CliLineKind = 'out' | 'err' | 'sys';
+export interface CliLine { text: string; kind: CliLineKind }
+export interface CliResult { lines: CliLine[]; clear?: boolean }
 
 export const COMMANDS: Array<{ name: string; usage: string; desc: string }> = [
   { name: 'help', usage: 'help [comando]', desc: 'Lista comandos ou ajuda de um comando' },
@@ -57,7 +60,6 @@ export const COMMANDS: Array<{ name: string; usage: string; desc: string }> = [
   { name: 'write/mkdir/rm/tree', usage: 'write <arq> <texto> · mkdir <dir> · rm <path> · tree', desc: 'Manipula o FS virtual' },
   { name: 'compress', usage: 'compress <texto>', desc: 'Comprime (gzip+base64) e mostra tamanho/ratio' },
   { name: 'decompress', usage: 'decompress <base64>', desc: 'Descomprime saída de compress' },
-  { name: 'optimize', usage: 'optimize <json|css|js|text> <texto|@arquivo>', desc: 'Minimiza conteúdo e mostra economia' },
   { name: 'hash', usage: 'hash <texto>', desc: 'SHA-256 do texto' },
   { name: 'encode/decode', usage: 'encode|decode <texto>', desc: 'Base64 encode/decode' },
   { name: 'js', usage: 'js <código>', desc: 'Executa JS no sandbox (Web Worker)' },
@@ -65,7 +67,6 @@ export const COMMANDS: Array<{ name: string; usage: string; desc: string }> = [
   { name: 'models', usage: 'models', desc: 'Modelos instalados + engine ativa' },
   { name: 'server', usage: 'server status|start|stop', desc: 'Status Running/stopped do Model Server' },
   { name: 'open', usage: 'open chat|library|model-server|lm-link|model-search|cli', desc: 'Abre uma aba do app' },
-  { name: 'gpu', usage: 'gpu', desc: 'WebGPU + WebGL (renderer real)' },
   { name: 'audio', usage: 'audio [beep <freq>]', desc: 'Info WebAudio e beep de teste' },
   { name: 'wasm', usage: 'wasm info|bench [n]', desc: 'Engine WASM: instancia módulo real e mede ops/s' },
   { name: 'gpu', usage: 'gpu info | gpu kernel <n>', desc: 'Engine WebGPU: adaptador + kernel de compute com readback' },
@@ -117,7 +118,8 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
   const cmd = (tokens[0] || '').toLowerCase();
   const args = tokens.slice(1);
   const cwd = ctx.getCwd();
-  const L = (lines: string | string[]): CliResult => ({ lines: Array.isArray(lines) ? lines : [lines] });
+  const L = (lines: string | string[]): CliResult => ({ lines: (Array.isArray(lines) ? lines : [lines]).map(text => ({ text, kind: 'out' as const })) });
+  const E = (text: string): CliResult => ({ lines: [{ text, kind: 'err' as const }] });
 
   try {
     switch (cmd) {
@@ -272,9 +274,9 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
       }
       case 'server': {
         const sub = (args[0] || 'status').toLowerCase();
-        if (sub === 'start' || sub === 'on') { ctx.setServerRunning(true); return L('Status: Running'); }
-        if (sub === 'stop' || sub === 'off') { ctx.setServerRunning(false); return L('Status: stopped'); }
-        return L(`Status: ${ctx.serverRunning ? 'Running' : 'stopped'}`);
+        if (sub === 'start' || sub === 'on') return L(await cliEngine.serverSetRunning(true));
+        if (sub === 'stop' || sub === 'off') return L(await cliEngine.serverSetRunning(false));
+        return L(`Status: ${ctx.serverRunning ? 'Running' : 'stopped'} (flag da sessão — o servidor em si é o provedor externo)`);
       }
       case 'open': {
         const page = (args[0] || '') as AppPage;
@@ -317,6 +319,7 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
           showHtml: (html: string, title: string) => ctx.showHtmlPreview?.(html, title),
           onTitle: (t: string) => ctx.onTitle?.(t),
           onFolderFiles: (name: string, files) => cliEngine.gitSyncFolder(name, files),
+          signal: ctx.signal,
         };
         return L(await cliEngine.vessieSetup(() => ctx.pickLocalFolder(), cb));
       }
@@ -381,6 +384,7 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
           showGui: (code: string, widgets: GuiWidget[]) => ctx.showGui(code, widgets),
           showHtml: (html: string, title: string) => ctx.showHtmlPreview?.(html, title),
           onTitle: (t: string) => ctx.onTitle?.(t),
+          signal: ctx.signal,
         };
         return L(await cliEngine.vlRun(content, path, cb));
       }
@@ -603,6 +607,6 @@ export async function execCommand(raw: string, ctx: CliContext, history: string[
         return L(`comando não encontrado: ${cmd} — digite "help"`);
     }
   } catch (e: any) {
-    return L(`erro: ${e?.message || String(e)}`);
+    return E(`erro: ${e?.message || String(e)}`);
   }
 }

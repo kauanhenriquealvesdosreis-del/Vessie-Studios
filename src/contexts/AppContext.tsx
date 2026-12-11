@@ -30,6 +30,7 @@ interface AppState {
   setSelectedCatalogModel: (m: CatalogModel | null) => void;
   busy: string | null;
   setBusy: (s: string | null) => void;
+  engineTick: number;
   pendingLoadModelId: string | null;
   setPendingLoadModelId: (id: string | null) => void;
 }
@@ -69,6 +70,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [selectedCatalogModel, setSelectedCatalogModel] = useState<CatalogModel | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [engineTick, setEngineTick] = useState(0);
 
   const refreshModels = useCallback(async () => { setModels(await getAllModels()); }, []);
   const refreshDownloads = useCallback(async () => { setDownloads(downloadManager.getAll()); }, []);
@@ -126,7 +128,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { const unsub = downloadManager.subscribe(() => { void refreshDownloads(); void refreshModels(); }); return () => { unsub(); }; }, [refreshDownloads, refreshModels]);
   useEffect(() => { const unsub = modelManager.subscribe(() => { void refreshModels(); }); return () => { unsub(); }; }, [refreshModels]);
   useEffect(() => { const unsub = chatManager.subscribe(() => { void refreshConversations(); }); return () => { unsub(); }; }, [refreshConversations]);
-  useEffect(() => { const unsub = engineManager.subscribe(() => { /* trigger render via tick */ setBusy(b => b); }); return () => { unsub(); }; }, []);
+  useEffect(() => engineManager.subscribe(() => setEngineTick(t => t + 1)), []);
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
     setSettings(prev => {
@@ -146,9 +148,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     activities, log,
     activeConversationId, setActiveConversationId,
     selectedCatalogModel, setSelectedCatalogModel,
-    busy, setBusy,
+    busy, setBusy, engineTick,
     pendingLoadModelId, setPendingLoadModelId,
-  }), [page, settings, updateSettings, hardware, refreshHardware, models, refreshModels, downloads, refreshDownloads, conversations, refreshConversations, activities, log, activeConversationId, selectedCatalogModel, busy, pendingLoadModelId]);
+  }), [page, settings, updateSettings, hardware, refreshHardware, models, refreshModels, downloads, refreshDownloads, conversations, refreshConversations, activities, log, activeConversationId, selectedCatalogModel, busy, engineTick, pendingLoadModelId]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

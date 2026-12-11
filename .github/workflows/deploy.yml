@@ -1,7 +1,9 @@
-name: Deploy GitHub Pages
+name: Vessie Studios CI and Deploy
 
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -12,7 +14,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -24,13 +26,20 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Dívida conhecida: ~194 problemas de lint (majoritariamente any histórico).
+      # O step roda e reporta, mas não bloqueia o deploy até a dívida ser zerada.
+      - run: npm run lint
+        continue-on-error: true
+      - run: npm run test
       - run: npm run build
         env:
           GITHUB_ACTIONS: "true"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:

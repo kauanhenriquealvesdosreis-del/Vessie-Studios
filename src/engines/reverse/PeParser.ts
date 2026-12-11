@@ -33,7 +33,7 @@ function cstr(bytes: Uint8Array, offset: number, max = 256): string {
   return s;
 }
 
-export function parseBinary(buffer: ArrayBuffer): BinaryInfo {
+function parseBinaryInner(buffer: ArrayBuffer): BinaryInfo {
   const bytes = new Uint8Array(buffer);
   const dv = new DataView(buffer);
   const errors: string[] = [];
@@ -176,4 +176,17 @@ export function formatBinaryReport(info: BinaryInfo, buffer: ArrayBuffer): strin
   const strings = extractStrings(buffer, 5, 15);
   if (strings.length) lines.push(`strings (amostra): ${strings.join(' | ').slice(0, 600)}`);
   return lines;
+}
+
+
+/** Wrapper à prova de crash: qualquer leitura fora dos limites vira relatório de erro, nunca exceção. */
+export function parseBinary(buffer: ArrayBuffer): BinaryInfo {
+  try {
+    return parseBinaryInner(buffer);
+  } catch (e: any) {
+    return {
+      kind: 'unknown', sections: [], imports: [], size: buffer.byteLength,
+      errors: [`arquivo truncado/malformado: ${e?.message || String(e)}`],
+    };
+  }
 }

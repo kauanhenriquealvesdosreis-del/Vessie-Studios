@@ -259,7 +259,7 @@ function fmt(v: unknown): string {
 
 export interface CSharpResult { logs: string[]; widgets: GuiWidget[]; vars: Record<string, number> }
 
-export function runCSharp(code: string, guiState?: GuiState): CSharpResult {
+export function runCSharp(code: string, guiState?: GuiState, signal?: AbortSignal): CSharpResult {
   const logs: string[] = [];
   const widgets: GuiWidget[] = [];
   const env = new Map<string, unknown>();
@@ -267,6 +267,7 @@ export function runCSharp(code: string, guiState?: GuiState): CSharpResult {
   let steps = 0;
 
   const evalNode = (n: Node): unknown => {
+    if (signal?.aborted) throw new Error('Execução cancelada (shutdown)');
     if (++steps > 300_000) throw new Error('Limite de passos excedido (loop infinito?)');
     switch (n.k) {
       case 'num': return n.v;

@@ -36,21 +36,12 @@ function pickFiles(opts: { directory?: boolean; accept?: string }): Promise<File
   });
 }
 
-import { runInSandboxFrame } from './SandboxFrame';
+import { runNodeSandbox, runSandboxJs } from './SandboxWorker';
 
 function runSandboxWorker(code: string, mode: 'run' | 'run-node', files?: Record<string, string>, nodeArgs: string[] = []): Promise<{ logs: string[]; files?: Record<string, string> }> {
-  if (mode === 'run') return runInSandboxFrame(code).then(logs => ({ logs }));
-  return new Promise(resolve => {
-    const worker = new Worker(new URL('../../workers/sandbox.worker.ts', import.meta.url), { type: 'module' });
-    const timer = setTimeout(() => { worker.terminate(); resolve({ logs: ['(sandbox: tempo esgotado)'], files }); }, 5000);
-    worker.onmessage = e => {
-      clearTimeout(timer);
-      worker.terminate();
-      resolve({ logs: Array.isArray(e.data?.logs) ? e.data.logs : ['(sem saída)'], files: e.data?.files || files });
-    };
-    worker.onerror = e => { clearTimeout(timer); worker.terminate(); resolve({ logs: [`Erro no sandbox: ${e.message}`], files }); };
-    worker.postMessage(mode === 'run-node' ? { type: 'run-node', code, files: files || {}, args: nodeArgs } : { type: 'run', code });
-  });
+  if (mode === 'run') return runSandboxJs(code).then(logs => ({ logs }));
+  if (mode === 'run-node') return runNodeSandbox(code, files || {}, nodeArgs);
+  return runSandboxJs(code).then(logs => ({ logs }));
 }
 
 export function filterConsoleLines<T extends { text: string }>(lines: T[], filter: string): T[] {
@@ -71,7 +62,7 @@ export async function buildConsoleCliContext(navigate: (p: AppPage) => void): Pr
     getCwd: () => { try { return localStorage.getItem('vessie-console-cwd') || '/'; } catch { return '/'; } },
     setCwd: p => { try { localStorage.setItem('vessie-console-cwd', p); } catch { /* ignore */ } },
     getFs: () => loadFs(),
-    setFs: (fs: FsRecord) => saveFs(fs),
+    setFs: (fs: FsRecord) => { if (!saveFs(fs)) console.warn('[vessie] Falha ao persistir FS virtual (quota?)'); },
     navigate,
     ai: async prompt => {
       const engine = engineManager.getActive();
@@ -147,8 +138,8 @@ export function installConsoleBridge(navigate: (p: AppPage) => void): void {
     const ctx = await buildConsoleCliContext(navigate);
     const result = await execCommand(command, ctx, []);
     if (result.clear) console.clear();
-    for (const line of result.lines) console.log(line);
-    return result.lines;
+    for (const line of result.lines) console.log(line.text);
+    return result.lines.map(l => l.text);
   };
   const w = window as any;
   w.vessie = { ...(w.vessie || {}), cli: run, exec: run, run, help: () => run('help') };

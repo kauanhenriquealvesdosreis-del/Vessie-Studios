@@ -1,11 +1,14 @@
-/* Cliente MCP nativo (HTTP JSON-RPC) para servidores MCP externos registrados.
-   Diagnostica rede/CORS/timeout/HTTP separadamente — no navegador, CORS é restrição do browser
-   (o cliente nativo fora do browser não sofre CORS, mas pode sofrer rede/servidor desligado). */
+/* Cliente MCP nativo (Streamable HTTP, spec 2024-11-05): initialize → notifications/initialized → tools/list|call,
+   com Mcp-Session-Id, MCP-Protocol-Version, timeout e diagnóstico (rede/CORS/timeout/HTTP separados).
+   No navegador, CORS é restrição do browser; fora dele, os mesmos diagnósticos cobrem rede/servidor. */
 
 export interface McpRemoteServer { name: string; url: string }
 
+export const MCP_PROTOCOL_VERSION = '2024-11-05';
+
 export function parseJsonRpcPayload(text: string): unknown {
   const trimmed = text.trim();
+  if (!trimmed) return null;
   if (trimmed.startsWith('data:')) {
     const lines = trimmed.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).filter(l => l && l !== '[DONE]');
     for (let i = lines.length - 1; i >= 0; i--) {
@@ -24,34 +27,77 @@ export function classifyMcpError(e: unknown): string {
   return `Falha na chamada MCP: ${msg}`;
 }
 
-async function rpc(server: McpRemoteServer, method: string, params: Record<string, unknown>, id: number): Promise<unknown> {
+const sessions = new Map<string, string>();
+
+export function _resetMcpSessionsForTests(): void { sessions.clear(); }
+
+interface RpcOutcome { result: unknown; headers: Headers }
+
+async function rpcRaw(server: McpRemoteServer, method: string, params: Record<string, unknown>, id: number | null): Promise<RpcOutcome> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    };
+    const sessionId = sessions.get(server.url);
+    if (sessionId && id !== null) {
+      headers['Mcp-Session-Id'] = sessionId;
+      headers['MCP-Protocol-Version'] = MCP_PROTOCOL_VERSION;
+    }
     const res = await fetch(server.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+      headers,
+      body: JSON.stringify(id === null ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id, method, params }),
       signal: controller.signal,
     });
+    const newSession = res.headers.get('mcp-session-id');
+    if (newSession) sessions.set(server.url, newSession);
     const text = await res.text();
-    if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText} — ${text.slice(0, 300)}`);
+    if (!res.ok) {
+      const err = new Error(`HTTP ${res.status} ${res.statusText} — ${text.slice(0, 240)}`);
+      (err as any).status = res.status;
+      throw err;
+    }
+    if (id === null) return { result: null, headers: res.headers };
     const payload = parseJsonRpcPayload(text) as any;
-    if (payload?.error) throw new Error(`JSON-RPC ${payload.error.code}: ${payload.error.message}`);
-    return payload?.result ?? payload;
+    if (payload?.error) {
+      const err = new Error(`JSON-RPC ${payload.error.code}: ${payload.error.message}`);
+      (err as any).status = res.status;
+      throw err;
+    }
+    return { result: payload?.result ?? payload, headers: res.headers };
   } finally {
     clearTimeout(timer);
   }
 }
 
+async function rpc(server: McpRemoteServer, method: string, params: Record<string, unknown>, id: number): Promise<unknown> {
+  try {
+    return (await rpcRaw(server, method, params, id)).result;
+  } catch (e: any) {
+    // Servidor stateless pode rejeitar sessão antiga com 404: limpa e tenta uma vez sem sessão.
+    if (e?.status === 404 && sessions.has(server.url)) {
+      sessions.delete(server.url);
+      return (await rpcRaw(server, method, params, id)).result;
+    }
+    throw e;
+  }
+}
+
 export async function mcpRemoteInitialize(server: McpRemoteServer): Promise<{ ok: boolean; detail: string; result?: unknown }> {
   try {
-    const result = await rpc(server, 'initialize', {
-      protocolVersion: '2024-11-05',
+    const { result } = await rpcRaw(server, 'initialize', {
+      protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: {},
       clientInfo: { name: 'vessie-cli', version: '0.2.0' },
     }, 1);
-    return { ok: true, detail: `inicializado (${server.name} → ${server.url})`, result };
+    // notifications/initialized (sem id) — best effort, exigido pela spec após initialize
+    try { await rpcRaw(server, 'notifications/initialized', {}, null); } catch { /* alguns servidores respondem 202/ vazio */ }
+    const version = (result as any)?.protocolVersion || MCP_PROTOCOL_VERSION;
+    const sid = sessions.get(server.url);
+    return { ok: true, detail: `inicializado (${server.name} → ${server.url}, protocolo ${version}${sid ? `, sessão ${sid.slice(0, 8)}…` : ''})`, result };
   } catch (e) {
     return { ok: false, detail: classifyMcpError(e) };
   }

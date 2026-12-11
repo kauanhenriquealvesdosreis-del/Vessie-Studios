@@ -1,4 +1,4 @@
-﻿import type { HardwareInfo, CompatibilityReport, CatalogModel, InstalledModel } from '../types';
+import type { HardwareInfo, CompatibilityReport, CatalogModel, InstalledModel } from '../types';
 import { StorageManager } from '../storage/StorageManager';
 
 export async function detectWebGPU(): Promise<HardwareInfo['webgpu']> {
@@ -75,31 +75,35 @@ export async function getLightHardwareInfo(prev: HardwareInfo | null): Promise<H
 }
 
 export function estimateModelFit(model: CatalogModel | InstalledModel, hardware: HardwareInfo): CompatibilityReport {
-  const size = 'totalSize' in model ? model.totalSize : (model as InstalledModel).totalSize;
-  const estimatedMemoryGB = size > 0 ? +(size / (1024 ** 3) * 1.2).toFixed(2) : undefined;
-  const availableStorageGB = Math.max(0, (hardware.storage.quota - hardware.storage.usage) / (1024 ** 3));
+  const sizeBytes = 'totalSize' in model ? model.totalSize : (model as InstalledModel).totalSize;
+  // Memória estimada de inferência (heurística) ≠ armazenamento necessário (tamanho dos arquivos).
+  const estimatedMemoryGB = sizeBytes > 0 ? +(sizeBytes / (1024 ** 3) * 1.3).toFixed(2) : undefined;
+  const storageNeededGB = sizeBytes > 0 ? +(sizeBytes / (1024 ** 3)).toFixed(2) : undefined;
+  const freeStorageGB = Math.max(0, (hardware.storage.quota - hardware.storage.usage) / (1024 ** 3));
   const reasons: string[] = [];
-  let status: CompatibilityReport['status'] = 'unknown';
+  if (estimatedMemoryGB) reasons.push(`Memória estimada p/ inferência: ~${estimatedMemoryGB} GB (heurística 1.3x pesos + KV/overhead — NÃO é medição).`);
+  if (storageNeededGB) reasons.push(`Armazenamento necessário p/ o modelo: ${storageNeededGB} GB · livre estimado: ${freeStorageGB.toFixed(2)} GB.`);
+  reasons.push('RAM/VRAM físicas não são expostas pelo navegador — nenhum valor aqui é medição de hardware.');
 
-  if (estimatedMemoryGB) reasons.push(`Tamanho estimado em memória: ~${estimatedMemoryGB} GB (heurística 1.2x do tamanho dos pesos).`);
-  reasons.push(`Armazenamento livre estimado: ~${availableStorageGB.toFixed(2)} GB.`);
-
+  let status: CompatibilityReport['status'];
+  let supportedEngines: string[] = [];
+  let recommendedEngine: string | undefined;
   if ('compatibility' in model) {
-    // start from model's own compatibility
     const base = (model as CatalogModel).compatibility;
     reasons.push(...base.reasons);
     status = base.status;
-    const supportedEngines = base.supportedEngines;
-    if (estimatedMemoryGB && estimatedMemoryGB > availableStorageGB && availableStorageGB > 0) {
-      status = 'not_recommended';
-      reasons.push('Modelo pode não caber no armazenamento disponível.');
-    }
-    return { status, reasons: dedupe(reasons), supportedEngines, recommendedEngine: base.recommendedEngine, estimatedMemoryGB };
+    supportedEngines = base.supportedEngines;
+    recommendedEngine = base.recommendedEngine;
+  } else {
+    status = estimatedMemoryGB && estimatedMemoryGB > 8 ? 'not_recommended' : 'unknown';
+    if (status === 'not_recommended') reasons.push('Estimativa de memória muito alta p/ aba de navegador.');
   }
-
-  if (estimatedMemoryGB && estimatedMemoryGB > 8) { status = 'not_recommended'; reasons.push('Modelos muito grandes costumam falhar no navegador.'); }
-  else status = 'unknown';
-  return { status, reasons: dedupe(reasons), supportedEngines: [], estimatedMemoryGB };
+  // Storage insuficiente afeta a INSTALAÇÃO, não a memória de inferência:
+  if (storageNeededGB && freeStorageGB > 0 && storageNeededGB > freeStorageGB) {
+    if (status === 'compatible' || status === 'unknown') status = 'not_recommended';
+    reasons.push('Armazenamento livre insuficiente p/ baixar/armazenar este modelo.');
+  }
+  return { status, reasons: dedupe(reasons), supportedEngines, recommendedEngine, estimatedMemoryGB, storageNeededGB };
 }
 
 function dedupe(arr: string[]) { return [...new Set(arr.filter(Boolean))]; }

@@ -59,6 +59,46 @@ export function addRagDoc(name: string, text: string) {
   writeJSON(RAG_KEY, docs.slice(-20));
 }
 
+export interface TextChunk { text: string; start: number }
+
+/** Chunking com overlap para recuperação (RAG lexical, não semântico/vetorial). */
+export function chunkText(text: string, size = 800, overlap = 150): TextChunk[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const chunks: TextChunk[] = [];
+  const step = Math.max(1, size - overlap);
+  for (let i = 0; i < clean.length; i += step) {
+    chunks.push({ text: clean.slice(i, i + size), start: i });
+    if (i + size >= clean.length) break;
+  }
+  return chunks;
+}
+
+/** Recupera chunks por palavras-chave (rank por ocorrências; deduplica por texto). */
+export function searchChunks(query: string, docs: Array<{ source: string; text: string }>, limit = 6): Array<{ source: string; text: string; score: number }> {
+  const words = query.toLowerCase().split(/[^a-zà-ú0-9]+/i).filter(w => w.length > 2);
+  if (!words.length) return [];
+  const scored: Array<{ source: string; text: string; score: number }> = [];
+  for (const doc of docs) {
+    for (const chunk of chunkText(doc.text)) {
+      const lower = chunk.text.toLowerCase();
+      let score = 0;
+      for (const w of words) if (lower.includes(w)) score++;
+      if (score > 0) scored.push({ source: doc.source, text: chunk.text, score });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const seen = new Set<string>();
+  const out: Array<{ source: string; text: string; score: number }> = [];
+  for (const s of scored) {
+    if (seen.has(s.text)) continue;
+    seen.add(s.text);
+    out.push(s);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 /** Busca simples por palavras-chave: retorna trechos mais relevantes (linhas) */
 export function searchTexts(query: string, texts: string[], limit = 6): string[] {
   const words = query.toLowerCase().split(/[^a-zà-ú0-9]+/i).filter(w => w.length > 2);
@@ -81,10 +121,22 @@ export function buildSharedContext(opts: { folder?: string; query: string; useFo
     if (notes.length) parts.push(`[Memória compartilhada da pasta "${opts.folder}"]\n${notes.map(n => `- ${n}`).join('\n')}`);
   }
   if (opts.useRag) {
-    const hits = searchTexts(opts.query, getRagDocs().map(d => d.text));
-    const folderHits = opts.folder ? searchTexts(opts.query, getFolderNotes(opts.folder)) : [];
-    const all = [...new Set([...folderHits, ...hits])].slice(0, 8);
-    if (all.length) parts.push(`[Contexto recuperado (RAG/pasta)]\n${all.map(h => `- ${h}`).join('\n')}`);
+    const docs = [
+      ...getRagDocs().map(d => ({ source: d.name, text: d.text })),
+      ...(opts.folder ? getFolderNotes(opts.folder).map((n, i) => ({ source: `pasta/${opts.folder}#${i + 1}`, text: n })) : []),
+    ];
+    const hits = searchChunks(opts.query, docs, 6);
+    if (hits.length) {
+      let budget = 4000;
+      const lines: string[] = [];
+      for (const h of hits) {
+        const line = `- [${h.source}] ${h.text}`;
+        if (line.length > budget) break;
+        budget -= line.length;
+        lines.push(line);
+      }
+      if (lines.length) parts.push(`[Contexto recuperado (busca lexical em chunks — não é busca vetorial)]\n${lines.join('\n')}`);
+    }
   }
   return parts.join('\n\n');
 }

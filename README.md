@@ -1,4 +1,4 @@
-﻿# Vessie AI Studio
+# Vessie AI Studio
 
 Aplicação web para descobrir, baixar, gerenciar e executar modelos de IA **localmente no navegador** (sem backend próprio), com chat, servidor de modelos local, terminal com sandbox e emulador de PC.
 
@@ -84,7 +84,7 @@ src/
   models/       biblioteca local (IndexedDB + OPFS)
   storage/      IndexedDB + OPFS
   security/     guarda de URLs
-  workers/      download · transformers · sandbox
+  workers/      download · transformers · sandbox (JS/Node terminável, sem rede por padrão)
   contexts/     estado global + roteamento por hash
   tests/        Vitest
 ```

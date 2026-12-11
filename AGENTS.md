@@ -100,7 +100,7 @@ src/
   models/                    ModelManager (registro IndexedDB + import p/ OPFS)
   storage/                   db.ts (IndexedDB) · StorageManager (OPFS: arquivos binários)
   security/                  urlGuard (allowlist de origens; sem portas secundárias)
-  workers/                   download.worker · transformers.worker · sandbox.worker (JS isolado)
+  workers/                   download.worker · transformers.worker · sandbox.worker (JS/Node terminável via SandboxWorker)
   hooks/ utils/ constants/   utilitários (format/id)
   tests/                       Vitest: format, compat, loaders, providers, security,
                                conversations, contextMemory, cli, engines, mcpBridge, reverse

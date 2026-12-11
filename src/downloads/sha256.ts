@@ -13,11 +13,21 @@ const K = [
 
 const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
 
+const INITIAL = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+
 export class Sha256 {
-  private state = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  private state = [...INITIAL];
   private buffer = new Uint8Array(64);
   private bufferLen = 0;
   private totalLen = 0;
+
+  /** Reinicia o estado para um novo hash (ex.: download retomado do zero após Range inválido). */
+  reset(): void {
+    this.state = [...INITIAL];
+    this.buffer = new Uint8Array(64);
+    this.bufferLen = 0;
+    this.totalLen = 0;
+  }
 
   update(data: Uint8Array) {
     // bytes já processados em blocos de 64 apenas via buffer interno

@@ -8,12 +8,14 @@ export class EngineManager {
   private engines = new Map<string, InferenceEngine>();
   private activeEngineId: string | null = null;
   private listeners = new Set<() => void>();
+  private cachedStatuses: EngineStatus[] = [];
   private loading = false;
 
   constructor() {
     this.register(new WebLLMAdapter());
     this.register(new TransformersAdapter());
     this.register(new LocalServerAdapter());
+    this.cachedStatuses = this.list().map(e => e.getStatus());
   }
 
   register(engine: InferenceEngine) {
@@ -83,14 +85,17 @@ export class EngineManager {
 
   abort() { this.getActive()?.abort(); }
 
-  getStatuses(): EngineStatus[] { return this.list().map(e => e.getStatus()); }
+  getStatuses(): EngineStatus[] { return this.cachedStatuses; }
 
   subscribe(fn: () => void): () => void {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
   }
 
-  private notify() { for (const fn of [...this.listeners]) { try { fn(); } catch { /* ignore */ } } }
+  private notify() {
+    this.cachedStatuses = this.list().map(e => e.getStatus());
+    for (const fn of [...this.listeners]) { try { fn(); } catch { /* ignore */ } }
+  }
 }
 
 export const engineManager = new EngineManager();

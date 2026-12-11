@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { engineManager } from '../../engines/core/EngineManager';
+import { useEngineStatuses } from '../../engines/core/useEngineStatuses';
 import { displayModelName } from '../../engines/providers/localProviders';
 import { useApp } from '../../contexts/AppContext';
 import { ProviderCatalog } from '../ProviderCatalog';
@@ -12,7 +13,8 @@ export function Topbar(props: { onMenu: () => void; onToggleSidebar: () => void;
   const [open, setOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const active = engineManager.getStatuses().find(s => s.loadedModelId);
+  const statuses = useEngineStatuses();
+  const active = statuses.find(s => s.loadedModelId);
   const label = active?.loadedModelId ? displayModelName(active.loadedModelId) : 'Carregar modelo';
 
   async function loadInstalled(m: InstalledModel) {

@@ -17,7 +17,7 @@ export function parseBatchTitle(content: string): string | null {
   return null;
 }
 
-export function runBatch(content: string, files: { path: string; content: string }[] = [], depth = 0): string[] {
+export function runBatch(content: string, files: { path: string; content: string }[] = [], depth = 0, signal?: AbortSignal): string[] {
   const lines = content.split(/\r?\n/);
   const env = new Map<string, string>();
   const byPath = new Map(files.map(f => [f.path.toLowerCase(), f.content] as const));
@@ -29,6 +29,7 @@ export function runBatch(content: string, files: { path: string; content: string
   let steps = 0;
 
   for (let i = 0; i < lines.length; i++) {
+    if (signal?.aborted) { out.push('[batch] cancelado (shutdown)'); break; }
     if (++steps > 5000) { out.push('[batch] limite de passos excedido (loop?)'); break; }
     const raw = lines[i].trim();
     if (!raw || raw.startsWith('::') || /^rem\b/i.test(raw)) continue;
@@ -96,7 +97,7 @@ export function runBatch(content: string, files: { path: string; content: string
       const target = files.find(f => f.path.toLowerCase() === name || f.path.toLowerCase().endsWith(name));
       if (!target) out.push(`[batch] call: arquivo não encontrado no pacote: ${name}`);
       else if (depth >= 3) out.push('[batch] call: profundidade máxima atingida');
-      else out.push(...runBatch(target.content, files, depth + 1));
+      else out.push(...runBatch(target.content, files, depth + 1, signal));
     } else if (lower.startsWith('pause')) {
       out.push('[batch] pause (ignorado no navegador)');
     } else if (lower.startsWith('exit')) {

@@ -1,4 +1,4 @@
-﻿import { pipeline, env, TextStreamer } from '@huggingface/transformers';
+﻿import { pipeline, env, TextStreamer, InterruptableStoppingCriteria, StoppingCriteriaList } from '@huggingface/transformers';
 
 // Arquivos locais (OPFS) têm prioridade via interceptador de fetch abaixo;
 // o que não estiver no OPFS continua vindo do cache/remoto do Transformers.js.
@@ -58,6 +58,7 @@ type WorkerMsg =
 
 let generator: any = null;
 let abortFlag = false;
+let currentInterrupter: InstanceType<typeof InterruptableStoppingCriteria> | null = null;
 
 function post(msg: any) { (self as any).postMessage(msg); }
 
@@ -130,6 +131,10 @@ self.onmessage = async (e: MessageEvent<WorkerMsg>) => {
         },
       });
 
+      const interrupter = new InterruptableStoppingCriteria();
+      currentInterrupter = interrupter;
+      const stoppingCriteria = new StoppingCriteriaList();
+      stoppingCriteria.push(interrupter);
       const result = await generator(input, {
         max_new_tokens: maxNewTokens,
         temperature,
@@ -138,7 +143,9 @@ self.onmessage = async (e: MessageEvent<WorkerMsg>) => {
         return_full_text: false,
         streamer,
         repetition_penalty: options?.repetitionPenalty ?? 1.1,
+        stopping_criteria: stoppingCriteria,
       });
+      currentInterrupter = null;
 
       // result can be array
       let finalText = accumulated;
@@ -159,6 +166,7 @@ self.onmessage = async (e: MessageEvent<WorkerMsg>) => {
 
     if (msg.type === 'abort') {
       abortFlag = true;
+      try { currentInterrupter?.interrupt(); } catch { /* critério indisponível nesta build */ }
       post({ type: 'aborted', requestId: msg.requestId });
       return;
     }

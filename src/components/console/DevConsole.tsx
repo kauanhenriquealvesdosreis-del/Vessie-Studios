@@ -46,7 +46,7 @@ export function DevConsole(props: { open: boolean; onClose(): void; navigate(p: 
       const result = await execCommand(cmd, ctx, [...history, cmd]);
       if (result.clear) setLines([]);
       else if (result.lines.length) {
-        setLines(prev => [...prev, ...result.lines.map((text): Line => ({ kind: /^erro/i.test(text) ? 'err' : 'out', text }))]);
+        setLines(prev => [...prev, ...result.lines.map((l): Line => ({ kind: l.kind === 'sys' ? 'sys' : l.kind, text: l.text }))]);
       }
     } catch (e: any) {
       setLines(prev => [...prev, { kind: 'err', text: `Erro: ${e?.message || String(e)}` }]);
