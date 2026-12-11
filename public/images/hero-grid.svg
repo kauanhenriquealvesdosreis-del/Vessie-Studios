@@ -1,0 +1,16 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1a1a1a"/>
+      <stop offset="100%" stop-color="#050505"/>
+    </linearGradient>
+    <filter id="noise"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="4" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/><feComponentTransfer><feFuncA type="table" tableValues="0 0.08"/></feComponentTransfer></filter>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <g stroke="#fff" stroke-opacity="0.08" fill="none">
+    <circle cx="1180" cy="420" r="180"/><circle cx="1180" cy="420" r="280"/><circle cx="1180" cy="420" r="380"/>
+    <path d="M0 700 L1600 200"/><path d="M0 760 L1600 260"/>
+  </g>
+  <g fill="#fff" fill-opacity="0.06"><circle cx="1180" cy="420" r="220"/></g>
+  <rect width="1600" height="900" filter="url(#noise)" opacity="0.5"/>
+</svg>
